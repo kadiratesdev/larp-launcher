@@ -2,10 +2,14 @@
   <img src="assets/icon/icon-256.png" alt="Larp Launcher" width="128" height="128">
 </p>
 
+<p align="center">
+  <strong>English</strong> | <a href="README.tr.md">Türkçe</a>
+</p>
+
 <h1 align="center">Larp Launcher</h1>
 
 <p align="center">
-  <strong>gamingwithhomie/larp</strong> için canlı kaynak derleyici, sürüm arşivi ve oyun başlatıcı.
+  A live source builder, version archive, and game launcher for <strong>gamingwithhomie/larp</strong>.
 </p>
 
 <p align="center">
@@ -14,47 +18,47 @@
   <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows">
 </p>
 
-Larp Launcher, [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) deposunu izler, seçtiğiniz dal veya pull request'ten oyunu derler, önceki sürümleri arşivler ve oyunu doğrudan başlatır. `.cmd` veya `.ps1` dosyasına gerek kalmaz; dizinler, `LARP_*` parametreleri ve profiller arayüzden yönetilir.
+Larp Launcher watches the [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) repository, builds the game from the branch or pull request you choose, archives previous versions, and launches the game directly. No `.cmd` or `.ps1` script is required; directories, `LARP_*` parameters, and profiles are all managed from the UI.
 
-Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağımsız bir başlatıcıdır.
+This is not an official larp tool. It is an independent community launcher.
 
-## Ekran görüntüleri
+## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/after-icon-dashboard.png" alt="Ana ekran" width="900">
+  <img src="docs/screenshots/after-icon-dashboard.png" alt="Dashboard" width="900">
 </p>
 
-| Derleme | Parametreler | Loglar ve araçlar |
+| Build | Settings | Logs and tools |
 | --- | --- | --- |
-| <img src="docs/screenshots/after-build.png" alt="Derleme ekranı"> | <img src="docs/screenshots/after-settings.png" alt="Parametreler ekranı"> | <img src="docs/screenshots/after-tools.png" alt="Loglar ve araçlar ekranı"> |
+| <img src="docs/screenshots/after-build.png" alt="Build view"> | <img src="docs/screenshots/after-settings.png" alt="Settings view"> | <img src="docs/screenshots/after-tools.png" alt="Logs and tools view"> |
 
-## Özellikler
+## Features
 
-- **Canlı kaynak derleme.** Release beklemeden [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) deposunun `main`, `amd-test` veya istediğiniz bir PR numarasından son commit'i çeker ve artımlı `cargo` derlemesiyle binary üretir. İsterseniz derlemeden önce `cargo test --workspace` çalıştırılabilir; üretilen replacement shader'lar `bin\shader-replace` klasörüne senkronize edilebilir.
-- **Sabit exe adı, korunan pipeline önbelleği.** Yeni build her zaman seçtiğiniz sabit adla (ör. `larp-tr.exe`) kurulur. D3D12 / NVIDIA shader ve pipeline önbellekleri, `nv-profile` ayarı, MFG Unlocker ve Türkçe yama (`winmm.dll` / `victory.exe` host) bozulmadan kalır. Cargo `target` klasörü de korunur, sonraki güncellemeler daha hızlı derlenir.
-- **Sürüm arşivi.** Her yeni derlemeden önce mevcut aktif binary SHA-256 ile doğrulanıp arşivlenir. Sol menüden eski bir sürüme tek tıkla dönebilir, etiket ekleyebilir, sabitleyebilir veya silebilirsiniz. Eski `larp-tr-prev*.exe` yedekleri de içeri aktarılabilir.
-- **Profiller ve parametreler.** Konsol modu (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, intro atlama, performans paneli, görüntü / upscaler / Reflex / HDR10, ses ve bellek, klavye-fare-DualSense ayarları ve özel `LARP_*` ortam değişkenleri arayüzden düzenlenir. Mevcut `launch-mfg.ps1` veya `.cmd` dosyasından içe aktarma ve birden fazla başlatma profili desteklenir. `game-dir.txt` ve `options.ini` de buradan senkronize edilebilir.
-- **Yerleşik araçlar.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader heap (`nv-profile`) kontrolü ve yönetici yetkisiyle 1024 / 2048 MB uygulama, `zip-logs`, disk ve önbellek kullanımı, canlı oturum logu, diskteki log görüntüleyici ve `controls.ini` düzenleyici.
+- **Live source builds.** Without waiting for a release, it fetches the latest commit from [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) on `main`, `amd-test`, or any pull request number you enter, then produces the binary with an incremental `cargo` build. Optionally it can run `cargo test --workspace` before building, and sync compiled replacement shaders into `bin\shader-replace`.
+- **Fixed exe name, preserved pipeline cache.** Each new build is always installed under the name you chose (for example `larp-tr.exe`). D3D12 / NVIDIA shader and pipeline caches, the `nv-profile` setting, MFG Unlocker, and the Turkish patch (`winmm.dll` / `victory.exe` host) stay intact. The Cargo `target` directory is also kept, so later updates compile faster.
+- **Version archive.** Before every new build, the current active binary is verified with SHA-256 and archived. From the sidebar you can switch back to an older version in one click, add a label, pin it, or delete it. Legacy `larp-tr-prev*.exe` backups can be imported as well.
+- **Profiles and parameters.** Console mode (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, skip intro, the performance overlay, display / upscaler / Reflex / HDR10, audio and memory, keyboard-mouse-DualSense settings, and custom `LARP_*` environment variables are all edited in the UI. You can import an existing `launch-mfg.ps1` or `.cmd` file and keep multiple launch profiles. `game-dir.txt` and `options.ini` can also be synced from here.
+- **Built-in tools.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader-heap (`nv-profile`) checks and applying 1024 / 2048 MB with administrator elevation, `zip-logs`, disk and cache usage, a live session log, an on-disk log viewer, and a `controls.ini` editor.
 
-## Gereksinimler
+## Requirements
 
-Launcher'ın kendisi Windows 10 veya 11 (x64) üzerinde çalışır.
+The launcher itself runs on Windows 10 or 11 (x64).
 
-Kaynaktan larp derlemek için ayrıca şunlar gerekir:
+To build larp from source you also need:
 
 - [Git](https://git-scm.com/)
-- [Rust](https://rustup.rs/) (Cargo) — proje, evrenin `rust-toolchain.toml` dosyasını kullanabilir veya siz sabit / özel bir toolchain seçebilirsiniz
-- Windows SDK içindeki **DXC** shader derleyicisi
-- **Visual Studio C++ Build Tools** (önerilir)
+- [Rust](https://rustup.rs/) (Cargo) — the build can follow the repo's `rust-toolchain.toml`, or you can pin a stable or custom toolchain
+- The **DXC** shader compiler from the Windows SDK
+- **Visual Studio C++ Build Tools** (recommended)
 
-Oyun dizini, larp çalışma klasörü ve sabit exe adı Parametreler ekranından ayarlanır.
+The game directory, larp runtime folder, and fixed exe name are set on the Settings screen.
 
-## Kurulum
+## Installation
 
-1. [Releases](https://github.com/kadiratesdev/larp-launcher/releases/latest) sayfasından `Larp-Launcher.exe` veya `Larp-Launcher-v*-windows-x64.zip` dosyasını indirin.
-2. Exe'yi istediğiniz bir klasöre koyup çalıştırın. Kurulum sihirbazı yoktur.
+1. Download `Larp-Launcher.exe` or `Larp-Launcher-v*-windows-x64.zip` from the [Releases](https://github.com/kadiratesdev/larp-launcher/releases/latest) page.
+2. Place the exe in any folder you like and run it. There is no installer.
 
-Kaynak kodundan derlemek için:
+To build from source:
 
 ```powershell
 git clone https://github.com/kadiratesdev/larp-launcher.git
@@ -63,42 +67,43 @@ cargo build --release
 .\target\release\larp-launcher.exe
 ```
 
-## Kullanım
+## Usage
 
-1. **Parametreler → Dizinler** bölümünde larp çalışma klasörünü, oyun dizinini ve sabit exe adını kontrol edin.
-2. Ana ekrandan veya **Derleme** sekmesinden dalı (`main`, `amd-test`, …) seçin ya da bir PR numarası girin, ardından **Çek, derle ve kur** ile son sürümü üretin.
-3. Profil, konsol modu ve FPS gibi hızlı ayarları ana ekrandan yapın; ayrıntılar Parametreler altındadır.
-4. **Oyunu başlat** ile oynayın. Gerekirse **Pipeline Preload** ile shader / pipeline önbelleğini önceden üretebilirsiniz.
-5. Eski bir sürüme dönmek için sol menüdeki **Sürüm arşivi** listesinden **Aktif yap** deyin. Oyun veya derleme çalışırken sürüm değiştirilemez.
+1. Under **Settings → Directories**, confirm the larp runtime folder, the game directory, and the fixed exe name.
+2. From the dashboard or the **Build** tab, pick a branch (`main`, `amd-test`, …) or enter a PR number, then use **Fetch, build, and install** to produce the latest version.
+3. Change quick options such as profile, console mode, and FPS on the dashboard; the full set lives under Settings.
+4. Click **Launch game** to play. If you need to, use **Pipeline Preload** to pre-build the shader / pipeline cache.
+5. To roll back, choose **Make active** on an entry in the sidebar **Version archive**. You cannot switch versions while the game or a build is running.
 
-Ayarlar `%LOCALAPPDATA%\Larp-Launcher\config.json` dosyasında saklanır. Git kaynak kopyasının varsayılan yeri `%LOCALAPPDATA%\Larp-Launcher\repo`, sürüm arşivinin varsayılan yeri ise `<Larp>\bin\larp-archive\` klasörüdür.
+Settings are stored in `%LOCALAPPDATA%\Larp-Launcher\config.json`. The default Git working copy is `%LOCALAPPDATA%\Larp-Launcher\repo`, and the default version archive is `<Larp>\bin\larp-archive\`.
 
-## Proje yapısı
+## Project layout
 
 ```
 Larp-Launcher/
-├── assets/icon/          # Uygulama ikonu, kenar çubuğu logosu
-├── assets/fonts/         # Gömülü Inter yazı tipi (OFL)
-├── docs/screenshots/     # README görselleri
+├── assets/icon/          # App icon and sidebar mark
+├── assets/fonts/         # Bundled Inter font (OFL)
+├── docs/screenshots/     # README screenshots
 ├── src/
-│   ├── main.rs           # Pencere ve başlatma
-│   ├── app.rs            # Uygulama durumu
-│   ├── theme.rs          # Tema, typography, ikon yükleme
-│   ├── config.rs         # Ayarlar ve profiller
-│   ├── builder.rs        # Git + cargo derleme hattı
-│   ├── archive.rs        # Sürüm arşivi ve SHA-256
-│   ├── github.rs         # Repo durumu ve commit listesi
-│   ├── runner.rs         # Oyun başlatma ve larp araçları
-│   └── ui/               # Ana ekran, derleme, parametreler, araçlar, kenar çubuğu
+│   ├── main.rs           # Window and startup
+│   ├── app.rs            # Application state
+│   ├── theme.rs          # Theme, typography, icon loading
+│   ├── config.rs         # Settings and profiles
+│   ├── builder.rs        # Git + cargo build pipeline
+│   ├── archive.rs        # Version archive and SHA-256
+│   ├── github.rs         # Repo status and commit list
+│   ├── runner.rs         # Game launch and larp tools
+│   └── ui/               # Dashboard, build, settings, tools, sidebar
 ├── Cargo.toml
-└── README.md
+├── README.md
+└── README.tr.md
 ```
 
-## Teşekkür
+## Credits
 
-- [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) — bu başlatıcının derlediği ve çalıştırdığı proje
-- [Inter](https://github.com/rsms/inter) yazı tipi, [SIL Open Font License](assets/fonts/Inter-LICENSE.txt) altında
+- [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) — the project this launcher builds and runs
+- The [Inter](https://github.com/rsms/inter) font, under the [SIL Open Font License](assets/fonts/Inter-LICENSE.txt)
 
-## Uyarı
+## Disclaimer
 
-Larp Launcher resmi bir ürün değildir; Rockstar Games, Take-Two Interactive veya larp projesinin yazarlarıyla bağlantılı değildir. GTA 6 ve ilgili işaretler ilgili sahiplerine aittir. Bu araç yalnızca kendi sahip olduğunuz dosyalar ve kendi makineniz üzerinde, kendi sorumluluğunuzda kullanılmak üzere sunulur.
+Larp Launcher is not an official product and is not affiliated with Rockstar Games, Take-Two Interactive, or the authors of the larp project. GTA 6 and related marks belong to their respective owners. This tool is provided for use on files you already own, on your own machine, and at your own risk.
