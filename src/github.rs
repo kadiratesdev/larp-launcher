@@ -146,13 +146,20 @@ fn cache_path() -> PathBuf {
     base.join("Larp-Launcher").join("github-cache.json")
 }
 
+fn body_is_json(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).is_ok()
+}
+
 fn with_cache<R>(f: impl FnOnce(&mut DiskCache) -> R) -> R {
     let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
-        let loaded = std::fs::read_to_string(cache_path())
+        let mut loaded = std::fs::read_to_string(cache_path())
             .ok()
             .and_then(|s| serde_json::from_str::<DiskCache>(&s).ok())
             .unwrap_or_default();
+        // Drop entries that were saved with an ETag but an empty/unparsable body
+        // (see api_get: ureq 2 treats 304 as Ok with no body).
+        loaded.entries.retain(|_, e| body_is_json(&e.body));
         *g = Some(loaded);
     }
     let c = g.as_mut().unwrap();
@@ -208,21 +215,42 @@ fn resolve_token(cfg_token: &str) -> Option<String> {
 
 /// GET a GitHub API URL. Returns the body (fresh, 304-cached, or served from cache when younger
 /// than `max_age_secs`).
+///
+/// ureq 2.x returns HTTP 304 as `Ok(Response)` with an empty body (only status >= 400 becomes
+/// `Err::Status`). The cache must never be overwritten with that empty body, or the next parse
+/// fails with "EOF while parsing a value at line 1 column 0".
 pub fn api_get(url: &str, cfg_token: &str, max_age_secs: i64) -> Result<String, GhError> {
+    api_get_inner(url, cfg_token, max_age_secs, true)
+}
+
+fn api_get_inner(
+    url: &str,
+    cfg_token: &str,
+    max_age_secs: i64,
+    use_etag: bool,
+) -> Result<String, GhError> {
     let now = now_ts();
-    let (cached, blocked) = with_cache(|c| (c.entries.get(url).cloned(), c.blocked_until));
+    let (cached, blocked) = with_cache(|c| {
+        if c.entries.get(url).is_some_and(|e| !body_is_json(&e.body)) {
+            c.entries.remove(url);
+        }
+        (c.entries.get(url).cloned(), c.blocked_until)
+    });
     if OFFLINE.load(Ordering::Relaxed) {
-        return cached.map(|e| e.body).ok_or(GhError::Offline);
+        return cached
+            .filter(|e| body_is_json(&e.body))
+            .map(|e| e.body)
+            .ok_or(GhError::Offline);
     }
     if let Some(ref e) = cached {
-        if max_age_secs > 0 && now - e.fetched_at < max_age_secs {
+        if max_age_secs > 0 && now - e.fetched_at < max_age_secs && body_is_json(&e.body) {
             return Ok(e.body.clone());
         }
     }
     if blocked > now {
         return match cached {
-            Some(e) => Ok(e.body),
-            None => Err(GhError::RateLimited(blocked)),
+            Some(e) if body_is_json(&e.body) => Ok(e.body),
+            _ => Err(GhError::RateLimited(blocked)),
         };
     }
 
@@ -238,18 +266,37 @@ pub fn api_get(url: &str, cfg_token: &str, max_age_secs: i64) -> Result<String, 
     if let Some(tok) = resolve_token(cfg_token) {
         req = req.set("Authorization", &format!("Bearer {tok}"));
     }
-    if let Some(ref e) = cached {
-        if !e.etag.is_empty() {
+    let send_etag = use_etag
+        && cached
+            .as_ref()
+            .is_some_and(|e| !e.etag.is_empty() && body_is_json(&e.body));
+    if send_etag {
+        if let Some(ref e) = cached {
             req = req.set("If-None-Match", &e.etag);
         }
     }
 
     match req.call() {
+        Ok(resp) if resp.status() == 304 => finish_not_modified(url, cfg_token, cached, now, use_etag),
+        Err(ureq::Error::Status(304, _)) => finish_not_modified(url, cfg_token, cached, now, use_etag),
         Ok(resp) => {
+            let status = resp.status();
+            if !(200..300).contains(&status) {
+                return Err(GhError::Other(format!("HTTP {status}")));
+            }
             let etag = resp.header("ETag").unwrap_or("").to_string();
             let body = resp
                 .into_string()
                 .map_err(|e| GhError::Other(e.to_string()))?;
+            if !body_is_json(&body) {
+                if use_etag {
+                    with_cache(|c| {
+                        c.entries.remove(url);
+                    });
+                    return api_get_inner(url, cfg_token, 0, false);
+                }
+                return Err(GhError::Other("empty GitHub response".into()));
+            }
             with_cache(|c| {
                 c.entries.insert(
                     url.to_string(),
@@ -259,17 +306,6 @@ pub fn api_get(url: &str, cfg_token: &str, max_age_secs: i64) -> Result<String, 
             });
             Ok(body)
         }
-        Err(ureq::Error::Status(304, _)) => match cached {
-            Some(mut e) => {
-                e.fetched_at = now;
-                let body = e.body.clone();
-                with_cache(|c| {
-                    c.entries.insert(url.to_string(), e);
-                });
-                Ok(body)
-            }
-            None => Err(GhError::Other("304 without cache".into())),
-        },
         Err(ureq::Error::Status(code, resp)) if code == 403 || code == 429 => {
             let remaining = resp.header("X-RateLimit-Remaining").and_then(|v| v.parse::<i64>().ok());
             let reset = resp.header("X-RateLimit-Reset").and_then(|v| v.parse::<i64>().ok());
@@ -281,8 +317,8 @@ pub fn api_get(url: &str, cfg_token: &str, max_age_secs: i64) -> Result<String, 
                     .max(now + 60);
                 with_cache(|c| c.blocked_until = until);
                 match cached {
-                    Some(e) => Ok(e.body),
-                    None => Err(GhError::RateLimited(until)),
+                    Some(e) if body_is_json(&e.body) => Ok(e.body),
+                    _ => Err(GhError::RateLimited(until)),
                 }
             } else {
                 Err(GhError::Other(format!("HTTP {code}")))
@@ -290,6 +326,30 @@ pub fn api_get(url: &str, cfg_token: &str, max_age_secs: i64) -> Result<String, 
         }
         Err(e) => Err(GhError::Other(e.to_string())),
     }
+}
+
+fn finish_not_modified(
+    url: &str,
+    cfg_token: &str,
+    cached: Option<CacheEntry>,
+    now: i64,
+    use_etag: bool,
+) -> Result<String, GhError> {
+    if let Some(mut e) = cached.filter(|e| body_is_json(&e.body)) {
+        e.fetched_at = now;
+        let body = e.body.clone();
+        with_cache(|c| {
+            c.entries.insert(url.to_string(), e);
+        });
+        return Ok(body);
+    }
+    with_cache(|c| {
+        c.entries.remove(url);
+    });
+    if use_etag {
+        return api_get_inner(url, cfg_token, 0, false);
+    }
+    Err(GhError::Other("304 without a usable cache".into()))
 }
 
 pub fn fetch_latest_release(slug: &str, cfg_token: &str, max_age_secs: i64) -> Result<GhRelease, GhError> {
@@ -420,3 +480,4 @@ pub fn count_commits_ahead(commits: &[RemoteCommit], active_sha: &str) -> Option
         Some(commits.len())
     }
 }
+

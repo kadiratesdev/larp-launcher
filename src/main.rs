@@ -47,7 +47,38 @@ fn initial_window(cfg: &config::LauncherConfig) -> ([f32; 2], Option<[f32; 2]>) 
     ([w, h], Some(pos))
 }
 
+fn maybe_github_smoke() {
+    let Ok(out) = std::env::var("LARP_GH_SMOKE") else { return };
+    // Does not load or save config.json. Token comes from env or `gh auth token`.
+    let mut lines = Vec::new();
+    match github::fetch_repo_status("gamingwithhomie/larp", "main", "", 0) {
+        Ok(st) => {
+            let first = st
+                .latest_commits
+                .first()
+                .map(|c| c.short_sha.as_str())
+                .unwrap_or("-");
+            lines.push(format!(
+                "OK commits={} checked_at={} first={} release={:?}",
+                st.latest_commits.len(),
+                st.checked_at,
+                first,
+                st.latest_release_tag
+            ));
+        }
+        Err(e) => lines.push(format!("ERR commits: {}", e.message())),
+    }
+    match github::fetch_latest_release("kadiratesdev/larp-launcher", "", 0) {
+        Ok(r) => lines.push(format!("OK latest={}", r.tag_name)),
+        Err(e) => lines.push(format!("ERR latest: {}", e.message())),
+    }
+    let report = lines.join("\n") + "\n";
+    let _ = std::fs::write(&out, &report);
+    std::process::exit(if lines.iter().all(|l| l.starts_with("OK")) { 0 } else { 1 });
+}
+
 fn main() -> eframe::Result<()> {
+    maybe_github_smoke();
     let icon = load_app_icon();
     let cfg = config::LauncherConfig::load_or_create();
     let env_size = std::env::var("LARP_WINDOW_SIZE").ok().and_then(|v| {
