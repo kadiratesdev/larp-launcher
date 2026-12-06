@@ -4,55 +4,62 @@ use crate::theme::{body_font, bold_font, display_font, mono_font, status_pill, p
 use egui::{CornerRadius, ScrollArea, Stroke, Ui};
 
 pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Loglar ve araçlar")
-                .font(display_font(22.0))
-                .color(pal::TEXT_PRIMARY),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Disk İstatistiklerini Yenile").clicked() {
-                app.refresh_disk_stats();
-            }
-            if ui.small_button("Larp Klasörünü Aç").clicked() {
-                let p = app.config.paths.larp_path();
-                if p.exists() {
-                    let _ = open::that(p);
+    ui.scope(|ui| {
+        // Keep the header flush with the cards, which lose this gutter to the scroll bar.
+        let gutter = ui.spacing().scroll.allocated_width();
+        ui.set_max_width(ui.available_width() - gutter);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Loglar ve araçlar")
+                    .font(display_font(22.0))
+                    .color(pal::TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Disk İstatistiklerini Yenile").clicked() {
+                    app.refresh_disk_stats();
+                }
+                if ui.small_button("Larp Klasörünü Aç").clicked() {
+                    let p = app.config.paths.larp_path();
+                    if p.exists() {
+                        let _ = open::that(p);
+                    }
+                }
+            });
+        });
+
+        ui.add_space(8.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let tabs = [
+                (ToolsSubTab::Utilities, "Araçlar ve disk"),
+                (ToolsSubTab::LegacyImport, "Eski yedekler"),
+                (ToolsSubTab::LogViewer, "Log görüntüleyici"),
+                (ToolsSubTab::ControlsIni, "controls.ini"),
+            ];
+            for (tab, label) in tabs {
+                let sel = app.tools_subtab == tab;
+                let btn = crate::theme::tab_button(ui, label, sel);
+                if btn.clicked() {
+                    app.tools_subtab = tab;
+                    if tab == ToolsSubTab::ControlsIni && app.controls_ini_buffer.is_empty() {
+                        app.load_controls_ini_file();
+                    } else if tab == ToolsSubTab::LogViewer && app.disk_log_buffer.is_empty() {
+                        app.reload_disk_log();
+                    }
                 }
             }
         });
-    });
+        crate::theme::divider(ui);
 
-    ui.add_space(8.0);
-
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let tabs = [
-            (ToolsSubTab::Utilities, "Araçlar ve disk"),
-            (ToolsSubTab::LegacyImport, "Eski yedekler"),
-            (ToolsSubTab::LogViewer, "Log görüntüleyici"),
-            (ToolsSubTab::ControlsIni, "controls.ini"),
-        ];
-        for (tab, label) in tabs {
-            let sel = app.tools_subtab == tab;
-            let btn = crate::theme::tab_button(ui, label, sel);
-            if btn.clicked() {
-                app.tools_subtab = tab;
-                if tab == ToolsSubTab::ControlsIni && app.controls_ini_buffer.is_empty() {
-                    app.load_controls_ini_file();
-                } else if tab == ToolsSubTab::LogViewer && app.disk_log_buffer.is_empty() {
-                    app.reload_disk_log();
-                }
-            }
-        }
     });
-    crate::theme::divider(ui);
 
     ui.add_space(14.0);
 
     ScrollArea::vertical()
         .id_salt("tools_scroll")
         .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| match app.tools_subtab {
             ToolsSubTab::Utilities => show_utilities_tab(app, ui),
             ToolsSubTab::LegacyImport => show_legacy_import_tab(app, ui),
@@ -188,11 +195,13 @@ fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         if ui.small_button("Klasörü Aç").clicked() && path.exists() {
                             let _ = open::that(&path);
                         }
+                        let full = path.to_string_lossy().to_string();
                         ui.label(
-                            egui::RichText::new(path.to_string_lossy().to_string())
+                            egui::RichText::new(super::short_path(&full, 40))
                                 .font(mono_font(10.0))
                                 .color(pal::TEXT_MUTED),
-                        );
+                        )
+                        .on_hover_text(full);
                     });
                     ui.end_row();
                 }
@@ -311,7 +320,7 @@ fn show_log_viewer_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ui.add(
                 egui::TextEdit::singleline(&mut app.log_search_filter)
                     .desired_width(220.0)
-                    .hint_text("Logda ara (ör: error, pipeline, mfg)..."),
+                    .hint_text("Logda ara…"),
             );
             if ui.small_button("Diskten Yenile").clicked() {
                 app.reload_disk_log();
@@ -382,18 +391,23 @@ fn show_controls_ini_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
     card(ui, Some(pal::PINK), |ui| {
         let ini_path = app.config.paths.resolved_controls_ini();
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!("controls.ini — {}", ini_path.display()))
-                    .font(bold_font(13.0))
-                    .color(pal::TEXT_SECONDARY),
-            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Kaydet").clicked() {
+                if ui.small_button("Kaydet").clicked() {
                     app.save_controls_ini_file();
                 }
                 if ui.small_button("Yeniden Yükle").clicked() {
                     app.load_controls_ini_file();
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("controls.ini — {}", ini_path.display()))
+                                .font(bold_font(13.0))
+                                .color(pal::TEXT_SECONDARY),
+                        )
+                        .truncate(),
+                    );
+                });
             });
         });
         ui.add_space(6.0);
@@ -405,7 +419,8 @@ fn show_controls_ini_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     egui::TextEdit::multiline(&mut app.controls_ini_buffer)
                         .font(mono_font(11.5))
                         .desired_width(f32::INFINITY)
-                        .desired_rows(26),
+                        .hint_text("controls.ini boş ya da bulunamadı. Buraya yazıp Kaydet'e basarak oluşturabilirsiniz.")
+                        .desired_rows(20),
                 );
             });
     });

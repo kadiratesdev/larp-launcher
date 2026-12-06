@@ -6,83 +6,89 @@ use crate::theme::{
 use egui::{CornerRadius, ScrollArea, Stroke, Ui};
 
 pub fn show_settings_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Parametreler")
-                .font(display_font(22.0))
-                .color(pal::TEXT_PRIMARY),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .button("CMD / PS1 Dosyasından İçe Aktar")
-                .on_hover_text(
-                    "Mevcut launch-mfg.ps1 veya GTA6 - CNF-Larp MFG.cmd dosyasındaki tüm LARP_* parametrelerini otomatik çeker.",
-                )
-                .clicked()
-            {
-                if let Some(file) = rfd::FileDialog::new()
-                    .add_filter("Script", &["ps1", "cmd", "bat"])
-                    .pick_file()
+    ui.scope(|ui| {
+        // Keep the header flush with the cards, which lose this gutter to the scroll bar.
+        let gutter = ui.spacing().scroll.allocated_width();
+        ui.set_max_width(ui.available_width() - gutter);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Parametreler")
+                    .font(display_font(22.0))
+                    .color(pal::TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button("CMD / PS1 Dosyasından İçe Aktar")
+                    .on_hover_text(
+                        "Mevcut launch-mfg.ps1 veya GTA6 - CNF-Larp MFG.cmd dosyasındaki tüm LARP_* parametrelerini otomatik çeker.",
+                    )
+                    .clicked()
                 {
-                    match import_from_ps1_script(
-                        &file,
-                        &mut app.config.launch,
-                        &mut app.config.paths,
-                    ) {
-                        Ok(n) => {
-                            app.save_config();
-                            app.refresh_archive_state();
-                            app.push_toast(
-                                format!("{n} parametre içe aktarıldı: {}", file.display()),
-                                false,
-                            );
+                    if let Some(file) = rfd::FileDialog::new()
+                        .add_filter("Script", &["ps1", "cmd", "bat"])
+                        .pick_file()
+                    {
+                        match import_from_ps1_script(
+                            &file,
+                            &mut app.config.launch,
+                            &mut app.config.paths,
+                        ) {
+                            Ok(n) => {
+                                app.save_config();
+                                app.refresh_archive_state();
+                                app.push_toast(
+                                    format!("{n} parametre içe aktarıldı: {}", file.display()),
+                                    false,
+                                );
+                            }
+                            Err(e) => app.push_toast(e, true),
                         }
+                    }
+                }
+                if ui
+                    .button("game-dir.txt & options.ini Senkronize Et")
+                    .on_hover_text("Larp klasöründeki game-dir.txt ve options.ini dosyalarını güncel tutar")
+                    .clicked()
+                {
+                    match app.config.sync_compat_files() {
+                        Ok(()) => app.push_toast("game-dir.txt ve options.ini güncellendi.", false),
                         Err(e) => app.push_toast(e, true),
                     }
                 }
-            }
-            if ui
-                .button("game-dir.txt & options.ini Senkronize Et")
-                .on_hover_text("Larp klasöründeki game-dir.txt ve options.ini dosyalarını güncel tutar")
-                .clicked()
-            {
-                match app.config.sync_compat_files() {
-                    Ok(()) => app.push_toast("game-dir.txt ve options.ini güncellendi.", false),
-                    Err(e) => app.push_toast(e, true),
+            });
+        });
+
+        ui.label(
+            egui::RichText::new(
+                "GTA6 - CNF-Larp MFG.cmd ve launch-mfg.ps1 dosyalarına ihtiyaç duymadan tüm dizin, konsol, MFG, ses ve kontrol ayarlarını buradan yönetin.",
+            )
+            .font(body_font(11.5))
+            .color(pal::TEXT_SECONDARY),
+        );
+        ui.add_space(8.0);
+
+        // Sub-tab pill bar
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let tabs = [
+                (SettingsSubTab::Directories, "Dizinler"),
+                (SettingsSubTab::ConsolePerf, "Konsol ve performans"),
+                (SettingsSubTab::DisplayMfg, "Görüntü ve MFG"),
+                (SettingsSubTab::AudioMemory, "Ses ve bellek"),
+                (SettingsSubTab::Controls, "Kontroller"),
+                (SettingsSubTab::ProfilesCustom, "Profiller ve özel LARP_*"),
+            ];
+            for (tab, label) in tabs {
+                let selected = app.settings_subtab == tab;
+                let btn = crate::theme::tab_button(ui, label, selected);
+                if btn.clicked() {
+                    app.settings_subtab = tab;
                 }
             }
         });
-    });
+        crate::theme::divider(ui);
 
-    ui.label(
-        egui::RichText::new(
-            "GTA6 - CNF-Larp MFG.cmd ve launch-mfg.ps1 dosyalarına ihtiyaç duymadan tüm dizin, konsol, MFG, ses ve kontrol ayarlarını buradan yönetin.",
-        )
-        .font(body_font(11.5))
-        .color(pal::TEXT_SECONDARY),
-    );
-    ui.add_space(8.0);
-
-    // Sub-tab pill bar
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let tabs = [
-            (SettingsSubTab::Directories, "Dizinler"),
-            (SettingsSubTab::ConsolePerf, "Konsol ve performans"),
-            (SettingsSubTab::DisplayMfg, "Görüntü ve MFG"),
-            (SettingsSubTab::AudioMemory, "Ses ve bellek"),
-            (SettingsSubTab::Controls, "Kontroller"),
-            (SettingsSubTab::ProfilesCustom, "Profiller ve özel LARP_*"),
-        ];
-        for (tab, label) in tabs {
-            let selected = app.settings_subtab == tab;
-            let btn = crate::theme::tab_button(ui, label, selected);
-            if btn.clicked() {
-                app.settings_subtab = tab;
-            }
-        }
     });
-    crate::theme::divider(ui);
 
     ui.add_space(14.0);
 
@@ -90,6 +96,7 @@ pub fn show_settings_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
     ScrollArea::vertical()
         .id_salt("settings_content_scroll")
         .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| match app.settings_subtab {
             SettingsSubTab::Directories => {
                 changed |= show_directories_tab(app, ui);
@@ -205,10 +212,13 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                         if exe_ok { "Mevcut" } else { "Derlenmeyi Bekliyor" },
                         if exe_ok { pal::MINT } else { pal::GOLD },
                     );
-                    ui.label(
-                        egui::RichText::new("Her build aynı adla çıkar → pipeline önbelleği bozulmaz")
-                            .font(body_font(10.5))
-                            .color(pal::TEXT_MUTED),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new("Aynı adla çıkar, pipeline önbelleği korunur")
+                                .font(body_font(10.5))
+                                .color(pal::TEXT_MUTED),
+                        )
+                        .truncate(),
                     );
                 });
                 ui.end_row();
@@ -240,14 +250,13 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     {
                         changed = true;
                     }
+                    let full = app.config.paths.resolved_log_file().display().to_string();
                     ui.label(
-                        egui::RichText::new(format!(
-                            "Konum: {}",
-                            app.config.paths.resolved_log_file().display()
-                        ))
-                        .font(mono_font(10.5))
-                        .color(pal::TEXT_MUTED),
-                    );
+                        egui::RichText::new(format!("Konum: {}", super::short_path(&full, 34)))
+                            .font(mono_font(10.5))
+                            .color(pal::TEXT_MUTED),
+                    )
+                    .on_hover_text(full);
                 });
                 ui.end_row();
             });
@@ -531,7 +540,7 @@ fn show_console_perf_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 ui.end_row();
 
                 ui.label("Sıcak Pipeline RAM'de Tut:");
-                ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
                     changed |= ui
                         .checkbox(
                             &mut l.keep_drawn_pipelines,
@@ -851,7 +860,7 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 ui.end_row();
 
                 ui.label("Görsel & Film Seçenekleri:");
-                ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
                     changed |= ui
                         .checkbox(&mut l.perf_overlay, "Başlangıçta F9 Performans Paneli")
                         .changed();
@@ -1110,7 +1119,7 @@ fn show_controls_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 ui.end_row();
 
                 ui.label("Klavye / Fare Özellikleri:");
-                ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
                     changed |= ui
                         .checkbox(&mut l.keyboard_driving, "Klavye Sürüşü (LARP_KEYBOARD_DRIVING)")
                         .changed();

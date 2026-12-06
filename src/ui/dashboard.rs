@@ -40,14 +40,21 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ui.add_space(12.0);
 
             // 2. Primary Action Strip (fills full available width cleanly)
-            let strip_w = ui.available_width().max(640.0);
+            let strip_w = ui.available_width();
             let gap = 10.0;
-            let primary_w = ((strip_w - gap * 3.0) * 0.30).max(210.0);
-            let build_w = ((strip_w - gap * 3.0) * 0.30).max(210.0);
-            let secondary_w = ((strip_w - gap * 3.0 - primary_w - build_w) * 0.5).max(145.0);
+            let (primary_w, build_w, secondary_w) = if strip_w >= 760.0 {
+                let total = strip_w - gap * 3.0;
+                let p = (total * 0.30).floor();
+                let b = (total * 0.28).floor();
+                (p, b, ((total - p - b) * 0.5).floor())
+            } else {
+                // Narrow: two buttons per row
+                let w = ((strip_w - gap) * 0.5).floor();
+                (w, w, w)
+            };
 
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
                 if is_running {
                     let elapsed = app.game_elapsed_display();
                     let sub = if app.game_input_ready {
@@ -76,7 +83,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         app.config.launch.console_mode.short_label(),
                         app.config.launch.frame_rate,
                         if app.config.launch.mfg_unlocker {
-                            "MFG + Streamline"
+                            "MFG"
                         } else {
                             "Standart"
                         }
@@ -161,7 +168,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 if secondary_button(
                     ui,
                     if app.checking_github {
-                        "Kontrol ediliyor…"
+                        "Kontrol…"
                     } else {
                         "GitHub kontrol"
                     },
@@ -317,7 +324,11 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                 changed = true;
             }
 
-            ui.separator();
+            if ui.max_rect().right() - ui.cursor().left() < 200.0 {
+                ui.end_row();
+            } else {
+                ui.separator();
+            }
             ui.label(
                 egui::RichText::new("FPS")
                     .font(bold_font(12.0))

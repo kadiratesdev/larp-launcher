@@ -1,6 +1,6 @@
 use crate::archive::format_bytes;
 use crate::app::{LarpLauncherApp, NavTab};
-use crate::theme::{self, VectorIcon, body_font, bold_font, display_font, mono_font, paint_icon, pal};
+use crate::theme::{self, VectorIcon, body_font, bold_font, mono_font, paint_icon, pal};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, Vec2};
 
 pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
@@ -18,31 +18,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                 Stroke::new(1.0, pal::BORDER_SUBTLE),
             );
 
-            ui.add_space(18.0);
-
-            // 1. Brand mark
-            ui.horizontal(|ui| {
-                ui.add_space(18.0);
-                theme::flamingo_sidebar_logo(ui, 36.0);
-
-                ui.add_space(4.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.add_space(1.0);
-                    ui.label(
-                        egui::RichText::new("Larp Launcher")
-                            .font(display_font(16.0))
-                            .color(pal::TEXT_PRIMARY),
-                    );
-                    ui.label(
-                        egui::RichText::new("Canlı kaynak derleyici")
-                            .font(body_font(11.5))
-                            .color(pal::TEXT_MUTED),
-                    );
-                });
-            });
-
-            ui.add_space(22.0);
+            ui.add_space(14.0);
 
             // 2. Navigation
             let updates_ahead = app.commits_ahead();

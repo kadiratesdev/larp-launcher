@@ -3,3 +3,14 @@ pub mod dashboard;
 pub mod settings_view;
 pub mod sidebar;
 pub mod tools_view;
+pub mod titlebar;
+
+/// Shorten a long path to its tail so it never runs past the card edge; the full path stays in the tooltip.
+pub fn short_path(p: &str, max_chars: usize) -> String {
+    let n = p.chars().count();
+    if n <= max_chars {
+        return p.to_string();
+    }
+    let tail: String = p.chars().skip(n - (max_chars - 1)).collect();
+    format!("…{tail}")
+}

@@ -13,8 +13,8 @@ use crate::runner::{
     spawn_game,
 };
 use crate::theme::{self, body_font, pal};
-use crate::ui::{build_view, dashboard, settings_view, sidebar, tools_view};
-use egui::{Align2, Color32, CornerRadius, Margin, Pos2, Stroke};
+use crate::ui::{build_view, dashboard, settings_view, sidebar, titlebar, tools_view};
+use egui::{Align2, Color32, CornerRadius, Margin, Pos2, Stroke, Vec2};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -118,6 +118,8 @@ pub struct LarpLauncherApp {
     capture_bmp_path: Option<String>,
     capture_frames: u32,
     capture_requested: bool,
+    window_fitted: bool,
+    chrome_applied: bool,
 }
 
 impl LarpLauncherApp {
@@ -142,8 +144,20 @@ impl LarpLauncherApp {
                 "tools" => NavTab::Tools,
                 _ => NavTab::Dashboard,
             },
-            settings_subtab: SettingsSubTab::Directories,
-            tools_subtab: ToolsSubTab::Utilities,
+            settings_subtab: match std::env::var("LARP_START_SUBTAB").unwrap_or_default().as_str() {
+                "console" => SettingsSubTab::ConsolePerf,
+                "display" => SettingsSubTab::DisplayMfg,
+                "audio" => SettingsSubTab::AudioMemory,
+                "controls" => SettingsSubTab::Controls,
+                "profiles" => SettingsSubTab::ProfilesCustom,
+                _ => SettingsSubTab::Directories,
+            },
+            tools_subtab: match std::env::var("LARP_START_SUBTAB").unwrap_or_default().as_str() {
+                "legacy" => ToolsSubTab::LegacyImport,
+                "logs" => ToolsSubTab::LogViewer,
+                "controlsini" => ToolsSubTab::ControlsIni,
+                _ => ToolsSubTab::Utilities,
+            },
 
             archive_manifest,
             active_binary,
@@ -193,6 +207,8 @@ impl LarpLauncherApp {
             capture_bmp_path: std::env::var("LARP_CAPTURE_BMP").ok().filter(|s| !s.is_empty()),
             capture_frames: 0,
             capture_requested: false,
+            window_fitted: false,
+            chrome_applied: false,
         };
 
         app.refresh_toolchain();
@@ -796,6 +812,33 @@ impl LarpLauncherApp {
         }
     }
 
+    /// The window is fixed-size. On first frame, shrink it to fit small monitors and centre it.
+    fn fit_window_once(&mut self, ctx: &egui::Context) {
+        if self.window_fitted {
+            return;
+        }
+        let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else {
+            return;
+        };
+        self.window_fitted = true;
+        if self.capture_bmp_path.is_some() {
+            return;
+        }
+        let cur = ctx.screen_rect().size();
+        let target = Vec2::new(
+            cur.x.min((monitor.x - 24.0).max(960.0)),
+            cur.y.min((monitor.y - 72.0).max(600.0)),
+        );
+        if (target - cur).abs().max_elem() > 0.5 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
+        }
+        let pos = Pos2::new(
+            ((monitor.x - target.x) * 0.5).max(0.0),
+            ((monitor.y - target.y) * 0.5 - 18.0).max(0.0),
+        );
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+    }
+
     fn show_toast_overlay(&self, ctx: &egui::Context) {
         let Some(ref toast) = self.toast else {
             return;
@@ -842,6 +885,15 @@ impl eframe::App for LarpLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_background_workers(ctx);
 
+        if !self.chrome_applied {
+            self.chrome_applied = true;
+            crate::winchrome::apply();
+        }
+        self.fit_window_once(ctx);
+
+        // Custom title bar spans the full window width
+        titlebar::show_titlebar(self, ctx);
+
         // Left Sidebar (Navigation + Sürüm Arşivi)
         sidebar::show_sidebar(self, ctx);
 
@@ -861,6 +913,15 @@ impl eframe::App for LarpLauncherApp {
 
         // Floating toast notifications
         self.show_toast_overlay(ctx);
+
+        // 1px window border (frameless window)
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("window_border")))
+            .rect_stroke(
+                ctx.screen_rect(),
+                CornerRadius::ZERO,
+                Stroke::new(1.0, pal::BORDER_ACTIVE),
+                egui::StrokeKind::Inside,
+            );
 
         // Optional automated OpenGL framebuffer capture when LARP_CAPTURE_BMP is set
         if let Some(ref out_path) = self.capture_bmp_path.clone() {
