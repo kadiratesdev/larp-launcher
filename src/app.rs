@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::archive::{
     ActiveBinaryInfo, ArchiveManifest, LegacyBackupCandidate, delete_archived_build,
     ensure_active_is_archived, import_legacy_exe, inspect_active_binary, load_manifest,
@@ -7,7 +10,8 @@ use crate::builder::{
     BuildEvent, BuildPhase, ToolchainReport, detect_toolchain, spawn_build_pipeline,
 };
 use crate::config::{LauncherConfig, ToolchainMode};
-use crate::github::{RepoRemoteStatus, count_commits_ahead, fetch_repo_status};
+use crate::github::{GhError, RepoRemoteStatus, count_commits_ahead, fetch_branches, fetch_repo_status};
+use crate::updater::{self, UpdateState};
 use crate::runner::{
     DiskStats, GameEvent, apply_nv_profile_elevated, compute_disk_stats, run_larp_utility,
     spawn_game,
@@ -72,9 +76,18 @@ pub struct LarpLauncherApp {
     // GitHub state
     pub remote_status: Option<RepoRemoteStatus>,
     pub remote_error: Option<String>,
+    pub remote_rate_limited: bool,
     pub checking_github: bool,
-    github_rx: Option<Receiver<Result<RepoRemoteStatus, String>>>,
+    github_rx: Option<Receiver<Result<RepoRemoteStatus, GhError>>>,
     last_github_check: Instant,
+    pub branches: Vec<String>,
+    branches_rx: Option<Receiver<Result<Vec<String>, GhError>>>,
+    branches_requested: bool,
+
+    // Self-update
+    pub update: UpdateState,
+    pub offline: bool,
+    window_saved_at: Instant,
 
     // Toolchain state
     pub toolchain: ToolchainReport,
@@ -124,10 +137,20 @@ pub struct LarpLauncherApp {
 
 impl LarpLauncherApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::install_fonts(&cc.egui_ctx);
+        let mut config = LauncherConfig::load_or_create();
+        // Language: LARP_LANG override > saved choice > Windows UI language > English.
+        let lang = std::env::var("LARP_LANG")
+            .ok()
+            .and_then(|v| crate::i18n::Lang::from_code(&v))
+            .or(config.language)
+            .unwrap_or_else(crate::i18n::detect_system);
+        if config.language.is_none() && std::env::var("LARP_LANG").is_err() {
+            config.language = Some(lang);
+            let _ = config.save();
+        }
+        crate::i18n::set_lang(lang);
+        theme::install_fonts(&cc.egui_ctx, lang == crate::i18n::Lang::Zh);
         theme::apply_theme(&cc.egui_ctx);
-
-        let config = LauncherConfig::load_or_create();
         let archive_dir = config.paths.resolved_archive_dir();
         let archive_manifest = load_manifest(&archive_dir);
         let active_binary =
@@ -168,9 +191,16 @@ impl LarpLauncherApp {
 
             remote_status: None,
             remote_error: None,
+            remote_rate_limited: false,
             checking_github: false,
             github_rx: None,
             last_github_check: Instant::now(),
+            branches: Vec::new(),
+            branches_rx: None,
+            branches_requested: false,
+            update: UpdateState::default(),
+            offline: false,
+            window_saved_at: Instant::now(),
 
             toolchain: ToolchainReport::default(),
             toolchain_rx: None,
@@ -211,10 +241,21 @@ impl LarpLauncherApp {
             chrome_applied: false,
         };
 
+        // Capture/test launches never touch the network and never self-update.
+        app.offline = app.capture_bmp_path.is_some()
+            || std::env::vars().any(|(k, _)| k.starts_with("LARP_CAPTURE_"));
+        crate::github::set_offline(app.offline);
+        updater::cleanup_old();
+
         app.refresh_toolchain();
         app.refresh_disk_stats();
         if app.config.build.auto_check_updates {
-            app.check_github_updates();
+            // Startup: serve the persisted result when it is younger than the interval.
+            let max_age = app.config.build.auto_check_interval_mins.max(5) as i64 * 60;
+            app.spawn_github_check(max_age);
+        }
+        if app.config.auto_update && !app.offline {
+            app.start_update_check(false);
         }
         app
     }
@@ -238,8 +279,19 @@ impl LarpLauncherApp {
             self.config.launch = prof.launch;
             self.config.active_profile_name = prof.name.clone();
             self.save_config();
-            self.push_toast(format!("Profil yüklendi: {}", prof.name), false);
+            self.push_toast(tf!("Profil yüklendi: {0}", prof.name), false);
         }
+    }
+
+    pub fn set_language(&mut self, lang: crate::i18n::Lang, ctx: &egui::Context) {
+        let was_zh = crate::i18n::lang() == crate::i18n::Lang::Zh;
+        crate::i18n::set_lang(lang);
+        self.config.language = Some(lang);
+        if was_zh != (lang == crate::i18n::Lang::Zh) {
+            theme::install_fonts(ctx, lang == crate::i18n::Lang::Zh);
+        }
+        self.save_config();
+        ctx.request_repaint();
     }
 
     pub fn is_building(&self) -> bool {
@@ -280,9 +332,9 @@ impl LarpLauncherApp {
             if let Some(ref sha) = self.active_binary.sha256 {
                 return format!("~{}", &sha[..7.min(sha.len())]);
             }
-            "mevcut".to_string()
+            tr("mevcut").to_string()
         } else {
-            "yok".to_string()
+            tr("yok").to_string()
         }
     }
 
@@ -310,18 +362,18 @@ impl LarpLauncherApp {
             Ok(Some(entry)) => {
                 self.refresh_archive_state();
                 self.push_toast(
-                    format!("Aktif sürüm arşive kaydedildi ({}).", entry.short_sha),
+                    tf!("Aktif sürüm arşive kaydedildi ({0}).", entry.short_sha),
                     false,
                 );
             }
-            Ok(None) => self.push_toast("Mevcut sürüm zaten arşivde kayıtlı.", false),
+            Ok(None) => self.push_toast(tr("Mevcut sürüm zaten arşivde kayıtlı."), false),
             Err(e) => self.push_toast(e, true),
         }
     }
 
     pub fn restore_archive_entry(&mut self, entry_id: &str) {
         if self.is_game_running() {
-            self.push_toast("Oyun çalışırken sürüm değiştirilemez!", true);
+            self.push_toast(tr("Oyun çalışırken sürüm değiştirilemez!"), true);
             return;
         }
         let archive_dir = self.config.paths.resolved_archive_dir();
@@ -335,10 +387,7 @@ impl LarpLauncherApp {
             Ok(entry) => {
                 self.refresh_archive_state();
                 self.push_toast(
-                    format!(
-                        "{} sürümü {} olarak aktif edildi (pipeline cache korundu).",
-                        entry.short_sha, self.config.paths.active_exe_name
-                    ),
+                    tf!("{0} sürümü {1} olarak aktif edildi (pipeline cache korundu).", entry.short_sha, self.config.paths.active_exe_name),
                     false,
                 );
             }
@@ -351,7 +400,7 @@ impl LarpLauncherApp {
         match delete_archived_build(&archive_dir, entry_id, &mut self.archive_manifest) {
             Ok(()) => {
                 self.refresh_archive_state();
-                self.push_toast("Arşiv sürümü silindi.", false);
+                self.push_toast(tr("Arşiv sürümü silindi."), false);
             }
             Err(e) => self.push_toast(e, true),
         }
@@ -382,7 +431,7 @@ impl LarpLauncherApp {
             if let Err(e) = save_manifest(&archive_dir, &self.archive_manifest) {
                 self.push_toast(e, true);
             } else {
-                self.push_toast("Arşiv etiketi güncellendi.", false);
+                self.push_toast(tr("Arşiv etiketi güncellendi."), false);
             }
         }
     }
@@ -392,9 +441,9 @@ impl LarpLauncherApp {
         match import_legacy_exe(path, &archive_dir, &mut self.archive_manifest, move_file) {
             Ok(true) => {
                 self.refresh_archive_state();
-                self.push_toast("Eski yedek sol arşiv menüsüne aktarıldı.", false);
+                self.push_toast(tr("Eski yedek sol arşiv menüsüne aktarıldı."), false);
             }
-            Ok(false) => self.push_toast("Bu dosya (aynı SHA-256) zaten arşivde mevcut.", false),
+            Ok(false) => self.push_toast(tr("Bu dosya (aynı SHA-256) zaten arşivde mevcut."), false),
             Err(e) => self.push_toast(e, true),
         }
     }
@@ -416,12 +465,17 @@ impl LarpLauncherApp {
         }
         self.refresh_archive_state();
         self.push_toast(
-            format!("{added} eski yedek arşive aktarıldı ({skipped} zaten mevcuttu)."),
+            tf!("{0} eski yedek arşive aktarıldı ({1} zaten mevcuttu).", added, skipped),
             false,
         );
     }
 
+    /// Manual / periodic check: conditional request (ETag), never counted when unchanged.
     pub fn check_github_updates(&mut self) {
+        self.spawn_github_check(0);
+    }
+
+    fn spawn_github_check(&mut self, max_age_secs: i64) {
         if self.checking_github {
             return;
         }
@@ -431,13 +485,42 @@ impl LarpLauncherApp {
 
         let slug = self.config.build.repo_slug.clone();
         let branch = self.config.build.branch.clone();
+        let token = self.config.github_token.clone();
         let (tx, rx) = mpsc::channel();
         self.github_rx = Some(rx);
 
         thread::spawn(move || {
-            let res = fetch_repo_status(&slug, &branch);
+            let res = fetch_repo_status(&slug, &branch, &token, max_age_secs);
             let _ = tx.send(res);
         });
+    }
+
+    /// Called when the branch picker is opened; served from a 24 h cache.
+    pub fn request_branches(&mut self) {
+        if self.branches_requested || self.branches_rx.is_some() {
+            return;
+        }
+        self.branches_requested = true;
+        let slug = self.config.build.repo_slug.clone();
+        let token = self.config.github_token.clone();
+        let (tx, rx) = mpsc::channel();
+        self.branches_rx = Some(rx);
+        thread::spawn(move || {
+            let _ = tx.send(fetch_branches(&slug, &token, false));
+        });
+    }
+
+    pub fn start_update_check(&mut self, manual: bool) {
+        if self.offline || self.update.busy() {
+            return;
+        }
+        let token = self.config.github_token.clone();
+        self.update.start(token, manual);
+    }
+
+    /// True when nothing that must not be interrupted is running.
+    pub fn is_idle(&self) -> bool {
+        !self.is_game_running() && !self.is_building() && !self.tools.running
     }
 
     pub fn refresh_toolchain(&mut self) {
@@ -487,14 +570,14 @@ impl LarpLauncherApp {
             return;
         }
         if self.is_game_running() {
-            self.push_toast("Oyun açıkken derleme kurulumu yapılamaz; önce oyunu kapatın.", true);
+            self.push_toast(tr("Oyun açıkken derleme kurulumu yapılamaz; önce oyunu kapatın."), true);
             return;
         }
 
         self.build_logs.clear();
         self.build_phase = BuildPhase::Fetching;
         self.build_progress = 0.03;
-        self.build_progress_detail = "Başlatılıyor...".to_string();
+        self.build_progress_detail = tr("Başlatılıyor...").to_string();
 
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -512,7 +595,7 @@ impl LarpLauncherApp {
     pub fn cancel_build(&mut self) {
         if let Some(ref flag) = self.build_cancel {
             flag.store(true, Ordering::Relaxed);
-            self.push_toast("Derleme iptal ediliyor...", false);
+            self.push_toast(tr("Derleme iptal ediliyor..."), false);
         }
     }
 
@@ -535,7 +618,7 @@ impl LarpLauncherApp {
     pub fn stop_game(&mut self) {
         if let Some(ref flag) = self.game_stop {
             flag.store(true, Ordering::Relaxed);
-            self.push_toast("Oyun süreci sonlandırılıyor...", false);
+            self.push_toast(tr("Oyun süreci sonlandırılıyor..."), false);
         }
     }
 
@@ -546,15 +629,15 @@ impl LarpLauncherApp {
         match run_larp_utility(&exe, &dir, &env, args) {
             Ok(out) => {
                 self.utility_output = if out.is_empty() {
-                    "(Komut başarıyla tamamlandı)".to_string()
+                    tr("(Komut başarıyla tamamlandı)").to_string()
                 } else {
                     out
                 };
-                self.push_toast(format!("Komut tamamlandı: larp {}", args.join(" ")), false);
+                self.push_toast(tf!("Komut tamamlandı: larp {0}", args.join(" ")), false);
             }
             Err(e) => {
                 self.utility_output = e.clone();
-                self.push_toast("Komut hata döndürdü.", true);
+                self.push_toast(tr("Komut hata döndürdü."), true);
             }
         }
     }
@@ -564,7 +647,7 @@ impl LarpLauncherApp {
         match apply_nv_profile_elevated(&exe, mb) {
             Ok(()) => {
                 self.push_toast(
-                    format!("NVIDIA shader heap profili {mb} MB olarak uygulandı!"),
+                    tf!("NVIDIA shader heap profili {0} MB olarak uygulandı!", mb),
                     false,
                 );
                 self.run_utility_command(&["nv-profile"]);
@@ -588,7 +671,7 @@ impl LarpLauncherApp {
                 }
             }
             Err(e) => {
-                self.disk_log_buffer = format!("Log okunamadı ({}): {e}", path.display());
+                self.disk_log_buffer = tf!("Log okunamadı ({0}): {1}", path.display(), e);
             }
         }
     }
@@ -598,10 +681,7 @@ impl LarpLauncherApp {
         match fs::read_to_string(&path) {
             Ok(s) => self.controls_ini_buffer = s,
             Err(e) => {
-                self.controls_ini_buffer = format!(
-                    "; {} okunamadı: {e}\n; Kaydet dediğinizde yeni dosya oluşturulur.\n",
-                    path.display()
-                );
+                self.controls_ini_buffer = tf!("; {0} okunamadı: {1}\n; Kaydet dediğinizde yeni dosya oluşturulur.\n", path.display(), e);
             }
         }
     }
@@ -609,8 +689,32 @@ impl LarpLauncherApp {
     pub fn save_controls_ini_file(&mut self) {
         let path = self.config.paths.resolved_controls_ini();
         match fs::write(&path, &self.controls_ini_buffer) {
-            Ok(()) => self.push_toast(format!("Kaydedildi: {}", path.display()), false),
-            Err(e) => self.push_toast(format!("controls.ini kaydedilemedi: {e}"), true),
+            Ok(()) => self.push_toast(tf!("Kaydedildi: {0}", path.display()), false),
+            Err(e) => self.push_toast(tf!("controls.ini kaydedilemedi: {0}", e), true),
+        }
+    }
+
+    fn poll_update(&mut self, ctx: &egui::Context) {
+        use crate::updater::UpdatePhase;
+        self.update.poll();
+        match self.update.phase.clone() {
+            UpdatePhase::Ready(r) if self.is_idle() => {
+                self.push_toast(
+                    tf!("Güncelleniyor {0} → {1}", format!("v{}", updater::CURRENT_VERSION), r.tag.clone()),
+                    false,
+                );
+                self.update.phase = UpdatePhase::Applying(r, Instant::now());
+            }
+            UpdatePhase::Applying(r, since) if since.elapsed() > Duration::from_millis(900) => {
+                if let Err(e) = updater::apply_and_relaunch(&r) {
+                    self.update.phase = UpdatePhase::Failed(e.clone());
+                    self.push_toast(tf!("Güncelleme başarısız: {0}", e), true);
+                }
+            }
+            UpdatePhase::Checking | UpdatePhase::Downloading(_) | UpdatePhase::Applying(..) | UpdatePhase::Ready(_) => {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+            _ => {}
         }
     }
 
@@ -624,21 +728,39 @@ impl LarpLauncherApp {
                     Ok(st) => {
                         self.remote_status = Some(st);
                         self.remote_error = None;
+                        self.remote_rate_limited = false;
                     }
                     Err(e) => {
-                        self.remote_error = Some(e);
+                        self.remote_rate_limited = matches!(e, GhError::RateLimited(_));
+                        self.remote_error = if matches!(e, GhError::Offline) {
+                            None
+                        } else {
+                            Some(e.message())
+                        };
                     }
                 }
             }
         }
+        if let Some(ref rx) = self.branches_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.branches_rx = None;
+                if let Ok(list) = res {
+                    self.branches = list;
+                }
+            }
+        }
 
-        // Periodic GitHub update poll
-        if self.config.build.auto_check_updates && !self.checking_github {
+        // Periodic GitHub update poll (never while rate-limited or in capture mode)
+        if self.config.build.auto_check_updates && !self.checking_github && !self.offline {
             let mins = self.config.build.auto_check_interval_mins.max(5) as u64;
-            if self.last_github_check.elapsed() >= Duration::from_secs(mins * 60) {
+            if self.last_github_check.elapsed() >= Duration::from_secs(mins * 60)
+                && crate::github::blocked_until() <= crate::github::now_ts()
+            {
                 self.check_github_updates();
             }
         }
+
+        self.poll_update(ctx);
 
         // 2. Toolchain receiver
         if let Some(ref rx) = self.toolchain_rx {
@@ -656,7 +778,7 @@ impl LarpLauncherApp {
             unsafe { std::env::set_var("PATH", path) };
         }
         if tools_out.finished {
-            self.push_toast("Araç kurulumu bitti, durum yeniden denetleniyor", false);
+            self.push_toast(tr("Araç kurulumu bitti, durum yeniden denetleniyor"), false);
             self.refresh_toolchain();
         }
 
@@ -698,13 +820,7 @@ impl LarpLauncherApp {
                             self.refresh_archive_state();
                             self.refresh_disk_stats();
                             self.push_toast(
-                                format!(
-                                    "Güncellendi! {} ({:.1} sn) • Shader: {} yeni / {} güncel • Pipeline cache korundu!",
-                                    outcome.archived_entry.short_sha,
-                                    outcome.elapsed_secs,
-                                    outcome.shaders_copied,
-                                    outcome.shaders_skipped
-                                ),
+                                tf!("Güncellendi! {0} ({1} sn) • Shader: {2} yeni / {3} güncel • Pipeline cache korundu!", outcome.archived_entry.short_sha, format!("{:.1}", outcome.elapsed_secs), outcome.shaders_copied, outcome.shaders_skipped),
                                 false,
                             );
                         }
@@ -739,9 +855,9 @@ impl LarpLauncherApp {
                     self.game_started_at = Some(Instant::now());
                     self.push_toast(
                         if preload_only {
-                            format!("Pipeline Preload başladı (PID {pid})...")
+                            tf!("Pipeline Preload başladı (PID {0})...", pid)
                         } else {
-                            format!("Oyun başlatıldı (PID {pid})!")
+                            tf!("Oyun başlatıldı (PID {0})!", pid)
                         },
                         false,
                     );
@@ -755,7 +871,7 @@ impl LarpLauncherApp {
                 }
                 GameEvent::InputReady => {
                     self.game_input_ready = true;
-                    self.push_toast("Tüm pipeline'lar hazır — oyun girdisi açıldı!", false);
+                    self.push_toast(tr("Tüm pipeline'lar hazır — oyun girdisi açıldı!"), false);
                 }
                 GameEvent::Exited {
                     exit_code,
@@ -765,15 +881,9 @@ impl LarpLauncherApp {
                     game_finished = true;
                     self.last_game_exit_code = exit_code;
                     let msg = if preload_only {
-                        format!(
-                            "Pipeline Preload tamamlandı (kod: {:?}, {:.1} sn).",
-                            exit_code, elapsed_secs
-                        )
+                        tf!("Pipeline Preload tamamlandı (kod: {0}, {1} sn).", format!("{:?}", exit_code), format!("{:.1}", elapsed_secs))
                     } else {
-                        format!(
-                            "Oyun kapandı (çıkış kodu: {:?}, süre: {:.1} sn).",
-                            exit_code, elapsed_secs
-                        )
+                        tf!("Oyun kapandı (çıkış kodu: {0}, süre: {1} sn).", format!("{:?}", exit_code), format!("{:.1}", elapsed_secs))
                     };
                     self.push_toast(msg, exit_code.is_some_and(|c| c != 0));
                 }
@@ -812,31 +922,77 @@ impl LarpLauncherApp {
         }
     }
 
-    /// The window is fixed-size. On first frame, shrink it to fit small monitors and centre it.
+    /// Restore the maximized state once, and persist size/position changes (debounced).
     fn fit_window_once(&mut self, ctx: &egui::Context) {
-        if self.window_fitted {
+        if !self.window_fitted {
+            self.window_fitted = true;
+            if self.config.window.maximized && self.capture_bmp_path.is_none() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
+        }
+        if self.capture_bmp_path.is_some() || self.window_saved_at.elapsed() < Duration::from_secs(2) {
             return;
         }
-        let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else {
+        let (inner, outer, maximized) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.outer_rect, v.maximized.unwrap_or(false))
+        });
+        let mut st = self.config.window.clone();
+        st.maximized = maximized;
+        if !maximized {
+            if let Some(r) = inner {
+                st.width = r.width().round();
+                st.height = r.height().round();
+            }
+            if let Some(r) = outer {
+                st.x = Some(r.min.x.round());
+                st.y = Some(r.min.y.round());
+            }
+        }
+        let changed = st.maximized != self.config.window.maximized
+            || (st.width - self.config.window.width).abs() > 1.0
+            || (st.height - self.config.window.height).abs() > 1.0
+            || st.x != self.config.window.x
+            || st.y != self.config.window.y;
+        self.window_saved_at = Instant::now();
+        if changed {
+            self.config.window = st;
+            let _ = self.config.save();
+        }
+    }
+
+    /// Edge/corner resize handles for the frameless window.
+    fn handle_resize_edges(&self, ctx: &egui::Context) {
+        use egui::viewport::ResizeDirection as D;
+        if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            return;
+        }
+        let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
             return;
         };
-        self.window_fitted = true;
-        if self.capture_bmp_path.is_some() {
-            return;
-        }
-        let cur = ctx.screen_rect().size();
-        let target = Vec2::new(
-            cur.x.min((monitor.x - 24.0).max(960.0)),
-            cur.y.min((monitor.y - 72.0).max(600.0)),
+        let r = ctx.screen_rect();
+        let m = 5.0;
+        let (l, rt, t, b) = (
+            pos.x - r.left() < m,
+            r.right() - pos.x < m,
+            pos.y - r.top() < m,
+            r.bottom() - pos.y < m,
         );
-        if (target - cur).abs().max_elem() > 0.5 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
+        let (dir, icon) = match (l, rt, t, b) {
+            (true, _, true, _) => (D::NorthWest, egui::CursorIcon::ResizeNwSe),
+            (_, true, true, _) => (D::NorthEast, egui::CursorIcon::ResizeNeSw),
+            (true, _, _, true) => (D::SouthWest, egui::CursorIcon::ResizeNeSw),
+            (_, true, _, true) => (D::SouthEast, egui::CursorIcon::ResizeNwSe),
+            (true, ..) => (D::West, egui::CursorIcon::ResizeHorizontal),
+            (_, true, ..) => (D::East, egui::CursorIcon::ResizeHorizontal),
+            (_, _, true, _) => (D::North, egui::CursorIcon::ResizeVertical),
+            (_, _, _, true) => (D::South, egui::CursorIcon::ResizeVertical),
+            _ => return,
+        };
+        ctx.set_cursor_icon(icon);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
         }
-        let pos = Pos2::new(
-            ((monitor.x - target.x) * 0.5).max(0.0),
-            ((monitor.y - target.y) * 0.5 - 18.0).max(0.0),
-        );
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
     }
 
     fn show_toast_overlay(&self, ctx: &egui::Context) {
@@ -890,6 +1046,7 @@ impl eframe::App for LarpLauncherApp {
             crate::winchrome::apply();
         }
         self.fit_window_once(ctx);
+        self.handle_resize_edges(ctx);
 
         // Custom title bar spans the full window width
         titlebar::show_titlebar(self, ctx);
@@ -898,23 +1055,36 @@ impl eframe::App for LarpLauncherApp {
         sidebar::show_sidebar(self, ctx);
 
         // Main Central Panel
+        // Cap the content width on very large windows and centre it.
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
                     .fill(pal::BG_DEEP)
                     .inner_margin(Margin::symmetric(24, 20)),
             )
-            .show(ctx, |ui| match self.active_tab {
-                NavTab::Dashboard => dashboard::show_dashboard(self, ui),
-                NavTab::Build => build_view::show_build_view(self, ui),
-                NavTab::Settings => settings_view::show_settings_view(self, ui),
-                NavTab::Tools => tools_view::show_tools_view(self, ui),
+            .show(ctx, |ui| {
+                let full = ui.max_rect();
+                let w = full.width().min(1400.0);
+                let x = full.left() + (full.width() - w) * 0.5;
+                let rect = egui::Rect::from_min_max(
+                    Pos2::new(x, full.top()),
+                    Pos2::new(x + w, full.bottom()),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    match self.active_tab {
+                        NavTab::Dashboard => dashboard::show_dashboard(self, ui),
+                        NavTab::Build => build_view::show_build_view(self, ui),
+                        NavTab::Settings => settings_view::show_settings_view(self, ui),
+                        NavTab::Tools => tools_view::show_tools_view(self, ui),
+                    }
+                });
             });
 
         // Floating toast notifications
         self.show_toast_overlay(ctx);
 
-        // 1px window border (frameless window)
+        // 1px window border (frameless window), not when maximized
+        if !ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
         ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("window_border")))
             .rect_stroke(
                 ctx.screen_rect(),
@@ -922,6 +1092,7 @@ impl eframe::App for LarpLauncherApp {
                 Stroke::new(1.0, pal::BORDER_ACTIVE),
                 egui::StrokeKind::Inside,
             );
+        }
 
         // Optional automated OpenGL framebuffer capture when LARP_CAPTURE_BMP is set
         if let Some(ref out_path) = self.capture_bmp_path.clone() {

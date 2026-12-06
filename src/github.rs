@@ -1,5 +1,12 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use chrono::{DateTime, Local};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -22,6 +29,7 @@ pub struct RepoRemoteStatus {
     pub latest_release_date: Option<String>,
     pub branches: Vec<String>,
     pub checked_at: String,
+    pub latest_release_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -43,11 +51,21 @@ struct GhCommitAuthor {
     date: String,
 }
 
-#[derive(Deserialize)]
-struct GhRelease {
-    tag_name: String,
-    name: Option<String>,
-    published_at: Option<String>,
+#[derive(Deserialize, Clone, Debug)]
+pub struct GhRelease {
+    pub tag_name: String,
+    pub name: Option<String>,
+    pub published_at: Option<String>,
+    pub html_url: Option<String>,
+    pub body: Option<String>,
+    #[serde(default)]
+    pub assets: Vec<GhAsset>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct GhAsset {
+    pub name: String,
+    pub browser_download_url: String,
 }
 
 #[derive(Deserialize)]
@@ -64,43 +82,259 @@ fn format_iso_to_local(iso: &str) -> String {
         .unwrap_or_else(|_| iso.to_string())
 }
 
-pub fn fetch_repo_status(repo_slug: &str, branch: &str) -> Result<RepoRemoteStatus, String> {
-    let slug = repo_slug.trim().trim_matches('/');
-    let branch_name = if branch.trim().is_empty() {
-        "main"
-    } else {
-        branch.trim()
-    };
+
+// ---------------------------------------------------------------------------
+// HTTP client with persistent ETag cache, optional auth and rate-limit back-off
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub enum GhError {
+    /// Rate limit exhausted; do not retry until this unix time (seconds).
+    RateLimited(i64),
+    /// Offline mode (capture/test launches) and nothing cached.
+    Offline,
+    Other(String),
+}
+
+impl GhError {
+    pub fn message(&self) -> String {
+        match self {
+            GhError::RateLimited(reset) => {
+                let when = DateTime::from_timestamp(*reset, 0)
+                    .map(|d| d.with_timezone(&Local).format("%H:%M").to_string())
+                    .unwrap_or_default();
+                tf!("GitHub limiti doldu, {0}'de yeniden denenecek", when)
+            }
+            GhError::Offline => tr("Çevrimdışı mod").to_string(),
+            GhError::Other(s) => s.clone(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct CacheEntry {
+    etag: String,
+    body: String,
+    fetched_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct DiskCache {
+    entries: HashMap<String, CacheEntry>,
+    blocked_until: i64,
+}
+
+static OFFLINE: AtomicBool = AtomicBool::new(false);
+static CACHE: Mutex<Option<DiskCache>> = Mutex::new(None);
+static GH_TOKEN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Capture/test launches must never touch the network.
+pub fn set_offline(v: bool) {
+    OFFLINE.store(v, Ordering::Relaxed);
+}
+
+pub fn now_ts() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn cache_path() -> PathBuf {
+    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("Larp-Launcher").join("github-cache.json")
+}
+
+fn with_cache<R>(f: impl FnOnce(&mut DiskCache) -> R) -> R {
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        let loaded = std::fs::read_to_string(cache_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<DiskCache>(&s).ok())
+            .unwrap_or_default();
+        *g = Some(loaded);
+    }
+    let c = g.as_mut().unwrap();
+    let r = f(c);
+    if !OFFLINE.load(Ordering::Relaxed) {
+        if let Some(parent) = cache_path().parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string(&*c) {
+            let _ = std::fs::write(cache_path(), json);
+        }
+    }
+    r
+}
+
+/// Seconds until an auto-retry is allowed (0 = not blocked).
+pub fn blocked_until() -> i64 {
+    with_cache(|c| c.blocked_until)
+}
+
+/// Token lookup order: GITHUB_TOKEN / GH_TOKEN env, settings field, `gh auth token`.
+fn resolve_token(cfg_token: &str) -> Option<String> {
+    for var in ["GITHUB_TOKEN", "GH_TOKEN"] {
+        if let Ok(v) = std::env::var(var) {
+            let v = v.trim().to_string();
+            if !v.is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    let t = cfg_token.trim();
+    if !t.is_empty() {
+        return Some(t.to_string());
+    }
+    GH_TOKEN
+        .get_or_init(|| {
+            let mut cmd = std::process::Command::new("gh");
+            cmd.args(["auth", "token"]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            }
+            let out = cmd.output().ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let tok = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (!tok.is_empty()).then_some(tok)
+        })
+        .clone()
+}
+
+/// GET a GitHub API URL. Returns the body (fresh, 304-cached, or served from cache when younger
+/// than `max_age_secs`).
+pub fn api_get(url: &str, cfg_token: &str, max_age_secs: i64) -> Result<String, GhError> {
+    let now = now_ts();
+    let (cached, blocked) = with_cache(|c| (c.entries.get(url).cloned(), c.blocked_until));
+    if OFFLINE.load(Ordering::Relaxed) {
+        return cached.map(|e| e.body).ok_or(GhError::Offline);
+    }
+    if let Some(ref e) = cached {
+        if max_age_secs > 0 && now - e.fetched_at < max_age_secs {
+            return Ok(e.body.clone());
+        }
+    }
+    if blocked > now {
+        return match cached {
+            Some(e) => Ok(e.body),
+            None => Err(GhError::RateLimited(blocked)),
+        };
+    }
 
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout(Duration::from_secs(15))
-        .user_agent("Larp-Launcher/0.1 (Windows)")
+        .user_agent(concat!("Larp-Launcher/", env!("CARGO_PKG_VERSION"), " (Windows)"))
         .build();
-
-    // 1. Fetch latest 15 commits for selected branch
-    let commits_url = format!(
-        "https://api.github.com/repos/{slug}/commits?sha={branch_name}&per_page=15"
-    );
-    let raw_commits: Vec<GhCommitItem> = agent
-        .get(&commits_url)
+    let mut req = agent
+        .get(url)
         .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| format!("GitHub commit listesi alınamadı: {e}"))?
-        .into_json()
-        .map_err(|e| format!("GitHub commit JSON çözümlenemedi: {e}"))?;
+        .set("X-GitHub-Api-Version", "2022-11-28");
+    if let Some(tok) = resolve_token(cfg_token) {
+        req = req.set("Authorization", &format!("Bearer {tok}"));
+    }
+    if let Some(ref e) = cached {
+        if !e.etag.is_empty() {
+            req = req.set("If-None-Match", &e.etag);
+        }
+    }
+
+    match req.call() {
+        Ok(resp) => {
+            let etag = resp.header("ETag").unwrap_or("").to_string();
+            let body = resp
+                .into_string()
+                .map_err(|e| GhError::Other(e.to_string()))?;
+            with_cache(|c| {
+                c.entries.insert(
+                    url.to_string(),
+                    CacheEntry { etag, body: body.clone(), fetched_at: now },
+                );
+                c.blocked_until = 0;
+            });
+            Ok(body)
+        }
+        Err(ureq::Error::Status(304, _)) => match cached {
+            Some(mut e) => {
+                e.fetched_at = now;
+                let body = e.body.clone();
+                with_cache(|c| {
+                    c.entries.insert(url.to_string(), e);
+                });
+                Ok(body)
+            }
+            None => Err(GhError::Other("304 without cache".into())),
+        },
+        Err(ureq::Error::Status(code, resp)) if code == 403 || code == 429 => {
+            let remaining = resp.header("X-RateLimit-Remaining").and_then(|v| v.parse::<i64>().ok());
+            let reset = resp.header("X-RateLimit-Reset").and_then(|v| v.parse::<i64>().ok());
+            let retry_after = resp.header("Retry-After").and_then(|v| v.parse::<i64>().ok());
+            if remaining == Some(0) || code == 429 || retry_after.is_some() {
+                let until = reset
+                    .or(retry_after.map(|s| now + s))
+                    .unwrap_or(now + 15 * 60)
+                    .max(now + 60);
+                with_cache(|c| c.blocked_until = until);
+                match cached {
+                    Some(e) => Ok(e.body),
+                    None => Err(GhError::RateLimited(until)),
+                }
+            } else {
+                Err(GhError::Other(format!("HTTP {code}")))
+            }
+        }
+        Err(e) => Err(GhError::Other(e.to_string())),
+    }
+}
+
+pub fn fetch_latest_release(slug: &str, cfg_token: &str, max_age_secs: i64) -> Result<GhRelease, GhError> {
+    let slug = slug.trim().trim_matches('/');
+    let body = api_get(
+        &format!("https://api.github.com/repos/{slug}/releases/latest"),
+        cfg_token,
+        max_age_secs,
+    )?;
+    serde_json::from_str(&body).map_err(|e| GhError::Other(e.to_string()))
+}
+
+/// Branch list. Fetched only when the branch picker is opened, and at most once a day
+/// (the cache is served for 24 h).
+pub fn fetch_branches(slug: &str, cfg_token: &str, force: bool) -> Result<Vec<String>, GhError> {
+    let slug = slug.trim().trim_matches('/');
+    let url = format!("https://api.github.com/repos/{slug}/branches?per_page=50");
+    let body = api_get(&url, cfg_token, if force { 0 } else { 24 * 3600 })?;
+    let list: Vec<GhBranch> = serde_json::from_str(&body).map_err(|e| GhError::Other(e.to_string()))?;
+    let mut branches: Vec<String> = list.into_iter().map(|b| b.name).collect();
+    let priority = ["main", "amd-test", "linux-test"];
+    branches.sort_by(|a, b| {
+        let pa = priority.iter().position(|p| p == a).unwrap_or(99);
+        let pb = priority.iter().position(|p| p == b).unwrap_or(99);
+        pa.cmp(&pb).then_with(|| a.cmp(b))
+    });
+    Ok(branches)
+}
+
+/// Commits + latest release (2 calls). `max_age_secs` > 0 serves fresh-enough cache without
+/// touching the network.
+pub fn fetch_repo_status(
+    repo_slug: &str,
+    branch: &str,
+    cfg_token: &str,
+    max_age_secs: i64,
+) -> Result<RepoRemoteStatus, GhError> {
+    let slug = repo_slug.trim().trim_matches('/');
+    let branch_name = if branch.trim().is_empty() { "main" } else { branch.trim() };
+
+    let commits_url = format!("https://api.github.com/repos/{slug}/commits?sha={branch_name}&per_page=15");
+    let body = api_get(&commits_url, cfg_token, max_age_secs)?;
+    let raw_commits: Vec<GhCommitItem> = serde_json::from_str(&body)
+        .map_err(|e| GhError::Other(tf!("GitHub commit JSON çözümlenemedi: {0}", e)))?;
 
     let latest_commits: Vec<RemoteCommit> = raw_commits
         .into_iter()
         .map(|c| {
-            let first_line = c
-                .commit
-                .message
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let first_line = c.commit.message.lines().next().unwrap_or("").trim().to_string();
             let short_sha = c.sha[..7.min(c.sha.len())].to_string();
             RemoteCommit {
                 sha: c.sha,
@@ -113,51 +347,38 @@ pub fn fetch_repo_status(repo_slug: &str, branch: &str) -> Result<RepoRemoteStat
         })
         .collect();
 
-    // 2. Fetch latest release (non-fatal)
-    let release_url = format!("https://api.github.com/repos/{slug}/releases/latest");
-    let (latest_release_tag, latest_release_name, latest_release_date) = match agent
-        .get(&release_url)
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .ok()
-        .and_then(|r| r.into_json::<GhRelease>().ok())
-    {
-        Some(rel) => (
-            Some(rel.tag_name),
-            rel.name,
-            rel.published_at.map(|d| format_iso_to_local(&d)),
+    // Latest release (non-fatal, but a rate limit on it is surfaced by the commits call anyway)
+    let rel = fetch_latest_release(slug, cfg_token, max_age_secs).ok();
+    let (tag, name, date, url) = match rel {
+        Some(r) => (
+            Some(r.tag_name),
+            r.name,
+            r.published_at.map(|d| format_iso_to_local(&d)),
+            r.html_url,
         ),
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
 
-    // 3. Fetch branches (non-fatal)
-    let branches_url = format!("https://api.github.com/repos/{slug}/branches?per_page=50");
-    let mut branches: Vec<String> = agent
-        .get(&branches_url)
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .ok()
-        .and_then(|r| r.into_json::<Vec<GhBranch>>().ok())
-        .map(|list| list.into_iter().map(|b| b.name).collect())
-        .unwrap_or_else(|| vec!["main".to_string(), "amd-test".to_string()]);
-
-    // Put primary branches first
-    let priority = ["main", "amd-test", "linux-test"];
-    branches.sort_by(|a, b| {
-        let pa = priority.iter().position(|p| p == a).unwrap_or(99);
-        let pb = priority.iter().position(|p| p == b).unwrap_or(99);
-        pa.cmp(&pb).then_with(|| a.cmp(b))
-    });
+    // Branch list comes from the cache only (fetched lazily by the picker).
+    let branches = cached_branches(slug).unwrap_or_else(|| vec!["main".to_string(), "amd-test".to_string()]);
 
     Ok(RepoRemoteStatus {
         branch: branch_name.to_string(),
         latest_commits,
-        latest_release_tag,
-        latest_release_name,
-        latest_release_date,
+        latest_release_tag: tag,
+        latest_release_name: name,
+        latest_release_date: date,
         branches,
         checked_at: Local::now().format("%H:%M:%S").to_string(),
+        latest_release_url: url,
     })
+}
+
+fn cached_branches(slug: &str) -> Option<Vec<String>> {
+    let url = format!("https://api.github.com/repos/{slug}/branches?per_page=50");
+    let body = with_cache(|c| c.entries.get(&url).map(|e| e.body.clone()))?;
+    let list: Vec<GhBranch> = serde_json::from_str(&body).ok()?;
+    Some(list.into_iter().map(|b| b.name).collect())
 }
 
 /// Returns `Some(n)` commits ahead if `active_sha` is found in the recent commit list,

@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::archive::{
     ArchivedBuild, archive_and_deploy_new_build, load_manifest, sync_shader_replace,
 };
@@ -53,16 +56,16 @@ pub enum BuildPhase {
 impl BuildPhase {
     pub fn label(&self) -> &'static str {
         match self {
-            BuildPhase::Idle => "Hazır",
-            BuildPhase::Cloning => "Repo klonlanıyor...",
-            BuildPhase::Fetching => "Güncel commitler çekiliyor...",
-            BuildPhase::Testing => "Testler çalıştırılıyor...",
-            BuildPhase::Compiling => "Cargo derleme (larp.exe + shaderlar)...",
-            BuildPhase::Archiving => "Eski sürüm arşivleniyor ve yeni sürüm kuruluyor...",
-            BuildPhase::SyncingShaders => "Replacement shaderlar senkronize ediliyor...",
-            BuildPhase::Done => "Derleme ve kurulum tamamlandı!",
-            BuildPhase::Cancelled => "Derleme iptal edildi.",
-            BuildPhase::Failed => "Derleme başarısız oldu.",
+            BuildPhase::Idle => tr("Hazır"),
+            BuildPhase::Cloning => tr("Repo klonlanıyor..."),
+            BuildPhase::Fetching => tr("Güncel commitler çekiliyor..."),
+            BuildPhase::Testing => tr("Testler çalıştırılıyor..."),
+            BuildPhase::Compiling => tr("Cargo derleme (larp.exe + shaderlar)..."),
+            BuildPhase::Archiving => tr("Eski sürüm arşivleniyor ve yeni sürüm kuruluyor..."),
+            BuildPhase::SyncingShaders => tr("Replacement shaderlar senkronize ediliyor..."),
+            BuildPhase::Done => tr("Derleme ve kurulum tamamlandı!"),
+            BuildPhase::Cancelled => tr("Derleme iptal edildi."),
+            BuildPhase::Failed => tr("Derleme başarısız oldu."),
         }
     }
 }
@@ -187,7 +190,7 @@ fn run_streaming_command(
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Komut başlatılamadı: {e}"))?;
+        .map_err(|e| tf!("Komut başlatılamadı: {0}", e))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -242,13 +245,13 @@ fn run_streaming_command(
                 if status.success() {
                     return Ok(());
                 }
-                return Err(format!("Komut hata koduyla sonlandı: {:?}", status.code()));
+                return Err(tf!("Komut hata koduyla sonlandı: {0}", format!("{:?}", status.code())));
             }
             Ok(None) => thread::sleep(std::time::Duration::from_millis(80)),
             Err(e) => {
                 let _ = out_handle.join();
                 let _ = err_handle.join();
-                return Err(format!("Süreç izleme hatası: {e}"));
+                return Err(tf!("Süreç izleme hatası: {0}", e));
             }
         }
     }
@@ -269,21 +272,18 @@ pub fn spawn_build_pipeline(
                 let _ = tx.send(BuildEvent::Phase(BuildPhase::Done));
                 let _ = tx.send(BuildEvent::Progress {
                     fraction: 1.0,
-                    detail: format!(
-                        "Hazır! ({}) {:.1} sn",
-                        outcome.archived_entry.short_sha, outcome.elapsed_secs
-                    ),
+                    detail: tf!("Hazır! ({0}) {1} sn", outcome.archived_entry.short_sha, format!("{:.1}", outcome.elapsed_secs)),
                 });
                 let _ = tx.send(BuildEvent::Finished(Ok(outcome)));
             }
             Err(e) if e == "__CANCELLED__" => {
                 let _ = tx.send(BuildEvent::Phase(BuildPhase::Cancelled));
-                let _ = tx.send(BuildEvent::Log("[İPTAL] Derleme kullanıcı tarafından durduruldu.".to_string()));
-                let _ = tx.send(BuildEvent::Finished(Err("Derleme iptal edildi.".to_string())));
+                let _ = tx.send(BuildEvent::Log(tr("[İPTAL] Derleme kullanıcı tarafından durduruldu.").to_string()));
+                let _ = tx.send(BuildEvent::Finished(Err(tr("Derleme iptal edildi.").to_string())));
             }
             Err(e) => {
                 let _ = tx.send(BuildEvent::Phase(BuildPhase::Failed));
-                let _ = tx.send(BuildEvent::Log(format!("[HATA] {e}")));
+                let _ = tx.send(BuildEvent::Log(tf!("[HATA] {0}", e)));
                 let _ = tx.send(BuildEvent::Finished(Err(e)));
             }
         }
@@ -311,7 +311,7 @@ fn execute_pipeline(
         let _ = tx.send(BuildEvent::Phase(BuildPhase::Cloning));
         let _ = tx.send(BuildEvent::Progress {
             fraction: 0.05,
-            detail: format!("Klonlanıyor: {repo_url} ({branch})"),
+            detail: tf!("Klonlanıyor: {0} ({1})", repo_url, branch),
         });
         let _ = tx.send(BuildEvent::Log(format!(
             "> git clone --branch {branch} {repo_url} {}",
@@ -319,7 +319,7 @@ fn execute_pipeline(
         )));
         if let Some(parent) = source_dir.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Kaynak üst klasörü oluşturulamadı: {e}"))?;
+                .map_err(|e| tf!("Kaynak üst klasörü oluşturulamadı: {0}", e))?;
         }
         let mut cmd = hidden_command("git");
         cmd.args([
@@ -334,7 +334,7 @@ fn execute_pipeline(
         let _ = tx.send(BuildEvent::Phase(BuildPhase::Fetching));
         let _ = tx.send(BuildEvent::Progress {
             fraction: 0.08,
-            detail: "Upstream değişiklikleri çekiliyor...".to_string(),
+            detail: tr("Upstream değişiklikleri çekiliyor...").to_string(),
         });
         // Ensure remote origin URL matches config
         let _ = run_capture("git", &["remote", "set-url", "origin", repo_url], Some(&source_dir));
@@ -399,7 +399,7 @@ fn execute_pipeline(
         read_local_repo_head(&source_dir).unwrap_or_default();
     let short_sha = &commit_sha[..7.min(commit_sha.len())];
     let _ = tx.send(BuildEvent::Log(format!(
-        "[GIT] Aktif commit: {short_sha} — {commit_message}"
+        "[GIT] {}", tf!("Aktif commit: {0} — {1}", short_sha, commit_message)
     )));
 
     // 2. Optional workspace tests
@@ -407,7 +407,7 @@ fn execute_pipeline(
         let _ = tx.send(BuildEvent::Phase(BuildPhase::Testing));
         let _ = tx.send(BuildEvent::Progress {
             fraction: 0.22,
-            detail: "cargo test --workspace çalışıyor...".to_string(),
+            detail: tr("cargo test --workspace çalışıyor...").to_string(),
         });
         let mut test_cmd = build_cargo_command(&source_dir, build);
         test_cmd.args(["test", "--workspace"]);
@@ -453,7 +453,7 @@ fn execute_pipeline(
     )));
     let _ = tx.send(BuildEvent::Progress {
         fraction: 0.35,
-        detail: "Rust crate'leri ve HLSL replacement shader'lar derleniyor...".to_string(),
+        detail: tr("Rust crate'leri ve HLSL replacement shader'lar derleniyor...").to_string(),
     });
 
     let mut cargo_cmd = build_cargo_command(&source_dir, build);
@@ -466,20 +466,14 @@ fn execute_pipeline(
         .join(build.profile.cargo_target_subdir())
         .join("larp.exe");
     if !compiled_exe.is_file() {
-        return Err(format!(
-            "Derlenen larp.exe bulunamadı: {}",
-            compiled_exe.display()
-        ));
+        return Err(tf!("Derlenen larp.exe bulunamadı: {0}", compiled_exe.display()));
     }
 
     // 5. Archive previous active binary + deploy with FIXED filename!
     let _ = tx.send(BuildEvent::Phase(BuildPhase::Archiving));
     let _ = tx.send(BuildEvent::Progress {
         fraction: 0.90,
-        detail: format!(
-            "Arşivleniyor ve {} olarak kuruluyor (pipeline cache korunuyor)...",
-            paths.active_exe_name
-        ),
+        detail: tf!("Arşivleniyor ve {0} olarak kuruluyor (pipeline cache korunuyor)...", paths.active_exe_name),
     });
 
     let archive_dir = paths.resolved_archive_dir();
@@ -504,10 +498,10 @@ fn execute_pipeline(
     )?;
 
     let _ = tx.send(BuildEvent::Log(format!(
-        "[DEPLOY] {} -> {} (arşiv: {})",
+        "[DEPLOY] {} -> {} ({})",
         compiled_exe.display(),
         active_exe.display(),
-        archived_entry.archive_filename
+        tf!("arşiv: {0}", archived_entry.archive_filename)
     )));
 
     // 6. Optional replacement shader sync
@@ -520,13 +514,14 @@ fn execute_pipeline(
             let _ = tx.send(BuildEvent::Phase(BuildPhase::SyncingShaders));
             let _ = tx.send(BuildEvent::Progress {
                 fraction: 0.96,
-                detail: "Replacement shaderlar senkronize ediliyor...".to_string(),
+                detail: tr("Replacement shaderlar senkronize ediliyor...").to_string(),
             });
             let (c, s) = sync_shader_replace(&src_shaders, &dst_shaders)?;
             shaders_copied = c;
             shaders_skipped = s;
             let _ = tx.send(BuildEvent::Log(format!(
-                "[SHADERS] {c} güncellendi, {s} değişmedi -> {}",
+                "[SHADERS] {} -> {}",
+                tf!("{0} güncellendi, {1} değişmedi", c, s),
                 dst_shaders.display()
             )));
         }

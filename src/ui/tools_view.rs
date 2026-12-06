@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::app::{LarpLauncherApp, ToolsSubTab};
 use crate::archive::format_bytes;
 use crate::theme::{body_font, bold_font, display_font, mono_font, status_pill, pal, card};
@@ -10,15 +13,15 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.set_max_width(ui.available_width() - gutter);
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Loglar ve araçlar")
+                egui::RichText::new(tr("Loglar ve araçlar"))
                     .font(display_font(22.0))
                     .color(pal::TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Disk İstatistiklerini Yenile").clicked() {
+                if ui.small_button(tr("Disk İstatistiklerini Yenile")).clicked() {
                     app.refresh_disk_stats();
                 }
-                if ui.small_button("Larp Klasörünü Aç").clicked() {
+                if ui.small_button(tr("Larp Klasörünü Aç")).clicked() {
                     let p = app.config.paths.larp_path();
                     if p.exists() {
                         let _ = open::that(p);
@@ -32,9 +35,9 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             let tabs = [
-                (ToolsSubTab::Utilities, "Araçlar ve disk"),
-                (ToolsSubTab::LegacyImport, "Eski yedekler"),
-                (ToolsSubTab::LogViewer, "Log görüntüleyici"),
+                (ToolsSubTab::Utilities, tr("Araçlar ve disk")),
+                (ToolsSubTab::LegacyImport, tr("Eski yedekler")),
+                (ToolsSubTab::LogViewer, tr("Log görüntüleyici")),
                 (ToolsSubTab::ControlsIni, "controls.ini"),
             ];
             for (tab, label) in tabs {
@@ -72,13 +75,13 @@ fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
     // 1. Built-in larp CLI utilities
     card(ui, Some(pal::PINK), |ui| {
         ui.label(
-            egui::RichText::new("Larp araçları")
+            egui::RichText::new(tr("Larp araçları"))
                 .font(bold_font(14.5))
                 .color(pal::TEXT_PRIMARY),
         );
         ui.label(
             egui::RichText::new(
-                "NVIDIA sürücüsünün 512 MiB shader heap limitini (0x887A0005 çökmesi) tek tıkla kontrol edin veya uygulayın.",
+                tr("NVIDIA sürücüsünün 512 MiB shader heap limitini (0x887A0005 çökmesi) tek tıkla kontrol edin veya uygulayın."),
             )
             .font(body_font(11.5))
             .color(pal::TEXT_SECONDARY),
@@ -86,25 +89,25 @@ fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.add_space(8.0);
 
         ui.horizontal_wrapped(|ui| {
-            if ui.button("nv-profile Durumunu Kontrol Et").clicked() {
+            if ui.button(tr("nv-profile Durumunu Kontrol Et")).clicked() {
                 app.run_utility_command(&["nv-profile"]);
             }
             if ui
-                .button("nv-profile 2048 MB Uygula (12GB+ VRAM, Admin)")
+                .button(tr("nv-profile 2048 MB Uygula (12GB+ VRAM, Admin)"))
                 .clicked()
             {
                 app.run_nv_profile_admin(2048);
             }
             if ui
-                .button("nv-profile 1024 MB Uygula (8-10GB VRAM, Admin)")
+                .button(tr("nv-profile 1024 MB Uygula (8-10GB VRAM, Admin)"))
                 .clicked()
             {
                 app.run_nv_profile_admin(1024);
             }
-            if ui.button("zip-logs Paketle").clicked() {
+            if ui.button(tr("zip-logs Paketle")).clicked() {
                 app.run_utility_command(&["zip-logs"]);
             }
-            if ui.button("larp config Göster").clicked() {
+            if ui.button(tr("larp config Göster")).clicked() {
                 app.run_utility_command(&["config"]);
             }
         });
@@ -132,14 +135,14 @@ fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
     card(ui, Some(pal::CYAN), |ui| {
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Disk kullanımı ve klasörler")
+                egui::RichText::new(tr("Disk kullanımı ve klasörler"))
                     .font(bold_font(14.5))
                     .color(pal::TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if app.computing_disk_stats {
-                    status_pill(ui, "Hesaplanıyor...", pal::GOLD);
-                } else if ui.small_button("Hesapla").clicked() {
+                    status_pill(ui, tr("Hesaplanıyor..."), pal::GOLD);
+                } else if ui.small_button(tr("Hesapla")).clicked() {
                     app.refresh_disk_stats();
                 }
             });
@@ -149,7 +152,7 @@ fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
         let d = &app.disk_stats;
         let rows = [
             (
-                "Pipeline Önbelleği (Korunan)",
+                tr("Pipeline Önbelleği (Korunan)"),
                 d.pipelines_bytes,
                 if app.config.paths.pipeline_cache_dir.trim().is_empty() {
                     app.config.paths.resolved_cache_dir().join("pipelines")
@@ -159,25 +162,25 @@ fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 pal::MINT,
             ),
             (
-                "Toplam Cache Klasörü",
+                tr("Toplam Cache Klasörü"),
                 d.cache_bytes,
                 app.config.paths.resolved_cache_dir(),
                 pal::CYAN,
             ),
             (
-                "Oyun Kayıtları & Ayarlar (data\\)",
+                tr("Oyun Kayıtları & Ayarlar (data\\)"),
                 d.data_bytes,
                 app.config.paths.resolved_data_dir(),
                 pal::GOLD,
             ),
             (
-                "Sürüm Arşivi (larp-archive\\)",
+                tr("Sürüm Arşivi (larp-archive\\)"),
                 d.archive_bytes,
                 app.config.paths.resolved_archive_dir(),
                 pal::PINK,
             ),
             (
-                "Cargo Derleme Önbelleği (repo\\target\\)",
+                tr("Cargo Derleme Önbelleği (repo\\target\\)"),
                 d.repo_target_bytes,
                 app.config.paths.source_path().join("target"),
                 pal::VIOLET,
@@ -192,7 +195,7 @@ fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     ui.label(egui::RichText::new(name).font(bold_font(12.0)));
                     status_pill(ui, &format_bytes(bytes), col);
                     ui.horizontal(|ui| {
-                        if ui.small_button("Klasörü Aç").clicked() && path.exists() {
+                        if ui.small_button(tr("Klasörü Aç")).clicked() && path.exists() {
                             let _ = open::that(&path);
                         }
                         let full = path.to_string_lossy().to_string();
@@ -213,12 +216,12 @@ fn show_legacy_import_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
     card(ui, Some(pal::GOLD), |ui| {
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Eski yedekleri arşive aktar")
+                egui::RichText::new(tr("Eski yedekleri arşive aktar"))
                     .font(bold_font(14.5))
                     .color(pal::TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Yeniden Tara").clicked() {
+                if ui.small_button(tr("Yeniden Tara")).clicked() {
                     app.refresh_archive_state();
                 }
             });
@@ -226,7 +229,7 @@ fn show_legacy_import_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
         ui.label(
             egui::RichText::new(
-                "bin\\ klasöründe daha önce elle yedeklediğiniz larp-tr-prev*.exe gibi dosyalar bulunduysa, bunları güvenle sol menüdeki Sürüm Arşivi'ne aktarabilirsiniz.",
+                tr("bin\\ klasöründe daha önce elle yedeklediğiniz larp-tr-prev*.exe gibi dosyalar bulunduysa, bunları güvenle sol menüdeki Sürüm Arşivi'ne aktarabilirsiniz."),
             )
             .font(body_font(11.5))
             .color(pal::TEXT_SECONDARY),
@@ -235,7 +238,7 @@ fn show_legacy_import_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
         if app.legacy_backups.is_empty() {
             ui.label(
-                egui::RichText::new("bin\\ klasöründe aktarılacak ek yedek .exe dosyası bulunamadı.")
+                egui::RichText::new(tr("bin\\ klasöründe aktarılacak ek yedek .exe dosyası bulunamadı."))
                     .font(body_font(12.0))
                     .color(pal::TEXT_MUTED),
             );
@@ -244,17 +247,14 @@ fn show_legacy_import_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
         ui.horizontal(|ui| {
             if ui
-                .button(format!(
-                    "Tümünü Arşive Kopyala (Güvenli — {} dosya)",
-                    app.legacy_backups.len()
-                ))
+                .button(tf!("Tümünü Arşive Kopyala (Güvenli — {0} dosya)", app.legacy_backups.len()))
                 .clicked()
             {
                 app.import_all_legacy_backups(false);
             }
             if ui
-                .button("Tümünü Arşive Taşı (bin\\ klasörünü temizle)")
-                .on_hover_text("Dosyaları silmez, sadece larp-archive klasörüne taşır.")
+                .button(tr("Tümünü Arşive Taşı (bin\\ klasörünü temizle)"))
+                .on_hover_text(tr("Dosyaları silmez, sadece larp-archive klasörüne taşır."))
                 .clicked()
             {
                 app.import_all_legacy_backups(true);
@@ -288,10 +288,10 @@ fn show_legacy_import_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                             .color(pal::TEXT_MUTED),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Taşı").clicked() {
+                            if ui.small_button(tr("Taşı")).clicked() {
                                 move_one = Some(item.path.clone());
                             }
-                            if ui.small_button("Kopyala").clicked() {
+                            if ui.small_button(tr("Kopyala")).clicked() {
                                 copy_one = Some(item.path.clone());
                             }
                         });
@@ -313,19 +313,19 @@ fn show_log_viewer_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
     card(ui, Some(pal::CYAN), |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                egui::RichText::new("Oyun log görüntüleyici")
+                egui::RichText::new(tr("Oyun log görüntüleyici"))
                     .font(bold_font(14.5))
                     .color(pal::TEXT_PRIMARY),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut app.log_search_filter)
                     .desired_width(220.0)
-                    .hint_text("Logda ara…"),
+                    .hint_text(tr("Logda ara…")),
             );
-            if ui.small_button("Diskten Yenile").clicked() {
+            if ui.small_button(tr("Diskten Yenile")).clicked() {
                 app.reload_disk_log();
             }
-            if ui.small_button("Dosyayı Aç").clicked() {
+            if ui.small_button(tr("Dosyayı Aç")).clicked() {
                 let f = app.config.paths.resolved_log_file();
                 if f.exists() {
                     let _ = open::that(f);
@@ -355,7 +355,7 @@ fn show_log_viewer_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     .show(ui, |ui| {
                         if source_lines.is_empty() {
                             ui.label(
-                                egui::RichText::new("Log içeriği boş. 'Diskten Yenile' tuşuna basın veya oyunu başlatın.")
+                                egui::RichText::new(tr("Log içeriği boş. 'Diskten Yenile' tuşuna basın veya oyunu başlatın."))
                                     .font(mono_font(11.0))
                                     .color(pal::TEXT_MUTED),
                             );
@@ -376,7 +376,7 @@ fn show_log_viewer_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                             }
                             if shown == 0 {
                                 ui.label(
-                                    egui::RichText::new("Filtreyle eşleşen satır yok.")
+                                    egui::RichText::new(tr("Filtreyle eşleşen satır yok."))
                                         .font(mono_font(11.0))
                                         .color(pal::GOLD),
                                 );
@@ -392,16 +392,16 @@ fn show_controls_ini_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
         let ini_path = app.config.paths.resolved_controls_ini();
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Kaydet").clicked() {
+                if ui.small_button(tr("Kaydet")).clicked() {
                     app.save_controls_ini_file();
                 }
-                if ui.small_button("Yeniden Yükle").clicked() {
+                if ui.small_button(tr("Yeniden Yükle")).clicked() {
                     app.load_controls_ini_file();
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(format!("controls.ini — {}", ini_path.display()))
+                            egui::RichText::new(tf!("controls.ini — {0}", ini_path.display()))
                                 .font(bold_font(13.0))
                                 .color(pal::TEXT_SECONDARY),
                         )
@@ -419,7 +419,7 @@ fn show_controls_ini_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     egui::TextEdit::multiline(&mut app.controls_ini_buffer)
                         .font(mono_font(11.5))
                         .desired_width(f32::INFINITY)
-                        .hint_text("controls.ini boş ya da bulunamadı. Buraya yazıp Kaydet'e basarak oluşturabilirsiniz.")
+                        .hint_text(tr("controls.ini boş ya da bulunamadı. Buraya yazıp Kaydet'e basarak oluşturabilirsiniz."))
                         .desired_rows(20),
                 );
             });

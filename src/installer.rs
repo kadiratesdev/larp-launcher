@@ -2,6 +2,9 @@
 //! Windows SDK/DXC, Rust). Prefers `winget`; falls back to direct installers.
 //! Nothing here ever uninstalls anything.
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -36,18 +39,18 @@ impl ToolId {
     pub fn label(self) -> &'static str {
         match self {
             ToolId::Git => "Git",
-            ToolId::Msvc => "MSVC C++ Build Tools",
-            ToolId::Dxc => "Windows SDK (DXC)",
-            ToolId::Rust => "Rust (rustup + toolchain)",
+            ToolId::Msvc => tr("MSVC C++ Build Tools"),
+            ToolId::Dxc => tr("Windows SDK (DXC)"),
+            ToolId::Rust => tr("Rust (rustup + toolchain)"),
         }
     }
 
     pub fn why(self) -> &'static str {
         match self {
-            ToolId::Git => "larp kaynağını klonlamak ve güncellemek için",
-            ToolId::Msvc => "Rust'ın MSVC hedefi için derleyici ve link.exe",
-            ToolId::Dxc => "Shader'ları derleyen dxc.exe (Windows 10/11 SDK)",
-            ToolId::Rust => "cargo ile derleme; repo'nun sabitlediği toolchain kurulur",
+            ToolId::Git => tr("larp kaynağını klonlamak ve güncellemek için"),
+            ToolId::Msvc => tr("Rust'ın MSVC hedefi için derleyici ve link.exe"),
+            ToolId::Dxc => tr("Shader'ları derleyen dxc.exe (Windows 10/11 SDK)"),
+            ToolId::Rust => tr("cargo ile derleme; repo'nun sabitlediği toolchain kurulur"),
         }
     }
 
@@ -84,26 +87,22 @@ pub fn tool_status(id: ToolId, rep: &ToolchainReport, extra: &ExtraDetect) -> (b
     match id {
         ToolId::Git => match &rep.git_version {
             Some(v) => (true, v.clone()),
-            None => (false, "bulunamadı".into()),
+            None => (false, tr("bulunamadı").into()),
         },
         ToolId::Msvc => match &extra.msvc {
             Some(p) => (true, p.clone()),
-            None => (false, "C++ derleyici/link.exe bulunamadı".into()),
+            None => (false, tr("C++ derleyici/link.exe bulunamadı").into()),
         },
         ToolId::Dxc => match &rep.dxc_path {
             Some(p) => (true, p.display().to_string()),
-            None => (false, "dxc.exe bulunamadı".into()),
+            None => (false, tr("dxc.exe bulunamadı").into()),
         },
         ToolId::Rust => {
             let have = rep.cargo_version.is_some() && extra.rustup.is_some();
             let tc_ok = extra.pinned.is_none() || extra.pinned_installed;
-            let mut d = rep.rustc_version.clone().unwrap_or_else(|| "cargo yok".into());
+            let mut d = rep.rustc_version.clone().unwrap_or_else(|| tr("cargo yok").into());
             if let Some(p) = &extra.pinned {
-                d.push_str(&format!(
-                    "  •  hedef toolchain {p} ({}): {}",
-                    extra.pinned_source,
-                    if extra.pinned_installed { "kurulu" } else { "yok" }
-                ));
+                d.push_str(&tf!("  •  hedef toolchain {0} ({1}): {2}", p, extra.pinned_source, if extra.pinned_installed { tr("kurulu") } else { tr("yok") }));
             }
             (have && tc_ok, d)
         }
@@ -276,7 +275,7 @@ fn detect_extra(source_dir: &Path, slug: &str, branch: &str, custom: Option<Stri
         if let Ok(t) = std::fs::read_to_string(source_dir.join(f)) {
             if let Some(c) = parse_pinned_channel(&t) {
                 pinned = Some(c);
-                pinned_source = "yerel repo".into();
+                pinned_source = tr("yerel repo").into();
                 break;
             }
         }
@@ -462,9 +461,9 @@ fn run_install(items: Vec<InstallItem>, extra: ExtraDetect, tx: Sender<InstallEv
         rustup_present: extra.rustup.is_some(),
     };
     ctx.log(if ctx.use_winget {
-        format!("winget bulundu ({}). Kurulumlar winget ile yapılacak.", extra.winget.clone().unwrap_or_default())
+        tf!("winget bulundu ({0}). Kurulumlar winget ile yapılacak.", extra.winget.clone().unwrap_or_default())
     } else {
-        "winget bulunamadı; resmi kurulum dosyaları doğrudan indirilecek.".to_string()
+        tr("winget bulunamadı; resmi kurulum dosyaları doğrudan indirilecek.").to_string()
     });
 
     // Fixed, dependency-friendly order regardless of click order.
@@ -492,17 +491,17 @@ fn run_install(items: Vec<InstallItem>, extra: ExtraDetect, tx: Sender<InstallEv
         };
         match res {
             Ok(()) => {
-                ctx.log(format!("✔ {} tamam.", it.id.label()));
+                ctx.log(tf!("✔ {0} tamam.", it.id.label()));
                 let _ = tx.send(InstallEvent::State(it.id, StepState::Done));
             }
             Err(e) if e == "__CANCELLED__" => {
-                ctx.log("İptal edildi.");
-                let _ = tx.send(InstallEvent::State(it.id, StepState::Failed("iptal edildi".into())));
+                ctx.log(tr("İptal edildi."));
+                let _ = tx.send(InstallEvent::State(it.id, StepState::Failed(tr("iptal edildi").into())));
                 cancelled = true;
                 break;
             }
             Err(e) => {
-                ctx.log(format!("✖ {} başarısız: {e}", it.id.label()));
+                ctx.log(tf!("✖ {0} başarısız: {1}", it.id.label(), e));
                 let _ = tx.send(InstallEvent::State(it.id, StepState::Failed(e)));
             }
         }
@@ -512,7 +511,7 @@ fn run_install(items: Vec<InstallItem>, extra: ExtraDetect, tx: Sender<InstallEv
         }
     }
     if cancelled {
-        ctx.log("Kurulum durduruldu.");
+        ctx.log(tr("Kurulum durduruldu."));
     }
     let _ = tx.send(InstallEvent::Finished);
 }
@@ -544,19 +543,19 @@ fn winget_install(ctx: &Ctx, id: &str, force: bool, override_args: Option<&str>)
     ctx.log(format!(
         "> winget install --id {id}{}{}",
         if force { " --force" } else { "" },
-        override_args.map(|o| format!(" --override \"{o}\"")).unwrap_or_default()
+        override_args.map(|o| tf!(" --override \"{0}\"", o)).unwrap_or_default()
     ));
     let code = run_logged(ctx, c)?;
     if winget_code_ok(code) {
         if code == 3010 || code == 1641 {
-            ctx.log("Not: Kurulumun tamamlanması için yeniden başlatma gerekebilir.");
+            ctx.log(tr("Not: Kurulumun tamamlanması için yeniden başlatma gerekebilir."));
         }
         if code == -1978335189 || code == -1978335135 {
-            ctx.log("Not: paket zaten kurulu / güncel.");
+            ctx.log(tr("Not: paket zaten kurulu / güncel."));
         }
         Ok(())
     } else {
-        Err(format!("winget hata kodu {code} (0x{:X})", code as u32))
+        Err(tf!("winget hata kodu {0} (0x{1})", code, format!("{:X}", code as u32)))
     }
 }
 
@@ -564,12 +563,12 @@ fn install_git(ctx: &Ctx, force: bool) -> Result<(), String> {
     if ctx.use_winget {
         return winget_install(ctx, ToolId::Git.winget_id(), force, None);
     }
-    ctx.log("Git for Windows son sürüm bilgisi alınıyor…");
+    ctx.log(tr("Git for Windows son sürüm bilgisi alınıyor…"));
     let resp = ureq::get("https://api.github.com/repos/git-for-windows/git/releases/latest")
         .set("User-Agent", "Larp-Launcher")
         .call()
-        .map_err(|e| format!("GitHub API hatası: {e}"))?;
-    let json: serde_json::Value = resp.into_json().map_err(|e| format!("JSON okunamadı: {e}"))?;
+        .map_err(|e| tf!("GitHub API hatası: {0}", e))?;
+    let json: serde_json::Value = resp.into_json().map_err(|e| tf!("JSON okunamadı: {0}", e))?;
     let url = json["assets"]
         .as_array()
         .and_then(|a| {
@@ -579,7 +578,7 @@ fn install_git(ctx: &Ctx, force: bool) -> Result<(), String> {
             })
         })
         .and_then(|x| x["browser_download_url"].as_str())
-        .ok_or("Git for Windows yükleyicisi bulunamadı")?
+        .ok_or(tr("Git for Windows yükleyicisi bulunamadı"))?
         .to_string();
     let file = download(ctx, &url, "Git-installer.exe")?;
     run_elevated(ctx, &file, &["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/NOCANCEL"])
@@ -590,7 +589,7 @@ fn install_msvc(ctx: &Ctx, force: bool) -> Result<(), String> {
         return winget_install(ctx, ToolId::Msvc.winget_id(), force, Some(VS_WORKLOAD_ARGS));
     }
     let file = download(ctx, "https://aka.ms/vs/17/release/vs_BuildTools.exe", "vs_BuildTools.exe")?;
-    ctx.log("Visual Studio Build Tools kuruluyor (birkaç GB, uzun sürebilir)…");
+    ctx.log(tr("Visual Studio Build Tools kuruluyor (birkaç GB, uzun sürebilir)…"));
     run_elevated(ctx, &file, &VS_WORKLOAD_ARGS.split(' ').collect::<Vec<_>>())
 }
 
@@ -617,7 +616,7 @@ fn install_rust(ctx: &mut Ctx, force: bool) -> Result<(), String> {
             c.args(["-y", "--default-toolchain", "none", "--profile", "minimal"]);
             let code = run_logged(ctx, c)?;
             if code != 0 {
-                return Err(format!("rustup-init hata kodu {code}"));
+                return Err(tf!("rustup-init hata kodu {0}", code));
             }
         }
         // Make rustup reachable for the next commands even if PATH was not refreshed yet.
@@ -632,9 +631,9 @@ fn install_rust(ctx: &mut Ctx, force: bool) -> Result<(), String> {
         c.args(["self", "update"]);
         match run_logged(ctx, c) {
             Ok(0) => {}
-            Ok(code) => ctx.log(format!("Not: rustup self update kod {code} döndü (devam ediliyor).")),
+            Ok(code) => ctx.log(tf!("Not: rustup self update kod {0} döndü (devam ediliyor).", code)),
             Err(e) if e == "__CANCELLED__" => return Err(e),
-            Err(e) => ctx.log(format!("Not: rustup self update çalışmadı: {e}")),
+            Err(e) => ctx.log(tf!("Not: rustup self update çalışmadı: {0}", e)),
         }
     }
 
@@ -647,7 +646,7 @@ fn install_rust(ctx: &mut Ctx, force: bool) -> Result<(), String> {
     }
     let code = run_logged(ctx, c)?;
     if code != 0 {
-        return Err(format!("rustup toolchain install hata kodu {code}"));
+        return Err(tf!("rustup toolchain install hata kodu {0}", code));
     }
 
     // Ensure a default toolchain exists so plain `cargo` works.
@@ -662,7 +661,7 @@ fn install_rust(ctx: &mut Ctx, force: bool) -> Result<(), String> {
         c.args(["default", &tc]);
         let code = run_logged(ctx, c)?;
         if code != 0 {
-            return Err(format!("rustup default hata kodu {code}"));
+            return Err(tf!("rustup default hata kodu {0}", code));
         }
     }
     Ok(())
@@ -672,14 +671,14 @@ fn install_rust(ctx: &mut Ctx, force: bool) -> Result<(), String> {
 
 fn download(ctx: &Ctx, url: &str, name: &str) -> Result<PathBuf, String> {
     let dest = std::env::temp_dir().join(format!("larp-launcher-{name}"));
-    ctx.log(format!("İndiriliyor: {url}"));
+    ctx.log(tf!("İndiriliyor: {0}", url));
     let resp = ureq::get(url)
         .set("User-Agent", "Larp-Launcher")
         .call()
-        .map_err(|e| format!("İndirme hatası: {e}"))?;
+        .map_err(|e| tf!("İndirme hatası: {0}", e))?;
     let total: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut reader = resp.into_reader();
-    let mut file = std::fs::File::create(&dest).map_err(|e| format!("Dosya oluşturulamadı: {e}"))?;
+    let mut file = std::fs::File::create(&dest).map_err(|e| tf!("Dosya oluşturulamadı: {0}", e))?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut got: u64 = 0;
     let mut last_pct = 0u64;
@@ -687,21 +686,21 @@ fn download(ctx: &Ctx, url: &str, name: &str) -> Result<PathBuf, String> {
         if ctx.cancel.load(Ordering::Relaxed) {
             return Err("__CANCELLED__".into());
         }
-        let n = reader.read(&mut buf).map_err(|e| format!("İndirme kesildi: {e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| tf!("İndirme kesildi: {0}", e))?;
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n]).map_err(|e| format!("Yazma hatası: {e}"))?;
+        file.write_all(&buf[..n]).map_err(|e| tf!("Yazma hatası: {0}", e))?;
         got += n as u64;
         if total > 0 {
             let pct = got * 100 / total;
             if pct >= last_pct + 10 {
                 last_pct = pct / 10 * 10;
-                ctx.log(format!("  %{pct} ({} MB)", got / 1_048_576));
+                ctx.log(tf!("  %{0} ({1} MB)", pct, got / 1_048_576));
             }
         }
     }
-    ctx.log(format!("İndirildi: {} ({} MB)", dest.display(), got / 1_048_576));
+    ctx.log(tf!("İndirildi: {0} ({1} MB)", dest.display(), got / 1_048_576));
     Ok(dest)
 }
 
@@ -717,14 +716,14 @@ fn run_elevated(ctx: &Ctx, exe: &Path, args: &[&str]) -> Result<(), String> {
         exe.display().to_string().replace('\'', "''"),
         arglist
     );
-    ctx.log("Yönetici izni (UAC) penceresi bekleniyor; kurulum arka planda ilerler…");
+    ctx.log(tr("Yönetici izni (UAC) penceresi bekleniyor; kurulum arka planda ilerler…"));
     let mut c = ctx.cmd("powershell");
     c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script]);
     let code = run_logged(ctx, c)?;
     match code {
         0 | 3010 | 1641 => Ok(()),
-        1223 => Err("Yönetici izni (UAC) verilmedi".into()),
-        c => Err(format!("kurulum hata kodu {c}")),
+        1223 => Err(tr("Yönetici izni (UAC) verilmedi").into()),
+        c => Err(tf!("kurulum hata kodu {0}", c)),
     }
 }
 
@@ -753,7 +752,7 @@ fn pump<R: Read + Send + 'static>(r: R, tx: Sender<InstallEvent>) -> thread::Joi
 
 fn run_logged(ctx: &Ctx, mut cmd: Command) -> Result<i32, String> {
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
-    let mut child = cmd.spawn().map_err(|e| format!("Komut başlatılamadı: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| tf!("Komut başlatılamadı: {0}", e))?;
     let h1 = child.stdout.take().map(|o| pump(o, ctx.tx.clone()));
     let h2 = child.stderr.take().map(|e| pump(e, ctx.tx.clone()));
     let result = loop {
@@ -765,7 +764,7 @@ fn run_logged(ctx: &Ctx, mut cmd: Command) -> Result<i32, String> {
         match child.try_wait() {
             Ok(Some(st)) => break Ok(st.code().unwrap_or(-1)),
             Ok(None) => thread::sleep(Duration::from_millis(100)),
-            Err(e) => break Err(format!("Süreç izleme hatası: {e}")),
+            Err(e) => break Err(tf!("Süreç izleme hatası: {0}", e)),
         }
     };
     if let Some(h) = h1 {

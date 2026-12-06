@@ -4,6 +4,9 @@
 //! status colours. Every surface, radius, spacing step and type size used by
 //! the views lives here so the whole app stays visually consistent.
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use egui::epaint::{Mesh, Vertex};
 use egui::{
     Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Painter,
@@ -112,7 +115,7 @@ static INTER_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
 
 /// Bundled Inter (OFL, full Turkish coverage) for UI text, system Cascadia/Consolas
 /// for monospace, Segoe UI as a glyph fallback.
-pub fn install_fonts(ctx: &egui::Context) {
+pub fn install_fonts(ctx: &egui::Context, with_cjk: bool) {
     let mut fonts = FontDefinitions::default();
 
     fonts.font_data.insert(
@@ -154,6 +157,24 @@ pub fn install_fonts(ctx: &egui::Context) {
         &mut fonts,
     );
 
+    // CJK glyphs come from a system font, loaded only while the UI language needs it.
+    let has_cjk = with_cjk
+        && load_font(
+            "sys_cjk",
+            &[
+                r"C:\Windows\Fonts\msyh.ttc",
+                r"C:\Windows\Fonts\msyh.ttf",
+                r"C:\Windows\Fonts\Deng.ttf",
+                r"C:\Windows\Fonts\simhei.ttf",
+                r"C:\Windows\Fonts\simsun.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+            ],
+            &mut fonts,
+        );
+
     let defaults = fonts
         .families
         .get(&FontFamily::Proportional)
@@ -164,6 +185,9 @@ pub fn install_fonts(ctx: &egui::Context) {
         let mut v = vec![first.to_owned()];
         if first != "inter" {
             v.push("inter".to_owned());
+        }
+        if has_cjk {
+            v.push("sys_cjk".to_owned());
         }
         if has_fallback {
             v.push("sys_fallback".to_owned());
@@ -186,6 +210,14 @@ pub fn install_fonts(ctx: &egui::Context) {
             .entry(FontFamily::Monospace)
             .or_default()
             .insert(0, "sys_mono".to_owned());
+    }
+
+    if has_cjk {
+        fonts
+            .families
+            .entry(FontFamily::Monospace)
+            .or_default()
+            .push("sys_cjk".to_owned());
     }
 
     ctx.set_fonts(fonts);
@@ -944,14 +976,14 @@ pub fn paint_status_header(
     painter.text(
         Pos2::new(x, rect.top() + 30.0),
         Align2::LEFT_CENTER,
-        "Larp Launcher",
+        tr("Larp Launcher"),
         display_font(24.0),
         pal::TEXT_PRIMARY,
     );
     painter.text(
         Pos2::new(x, rect.top() + 55.0),
         Align2::LEFT_CENTER,
-        "gamingwithhomie/larp için canlı derleyici ve başlatıcı",
+        tr("gamingwithhomie/larp için canlı derleyici ve başlatıcı"),
         body_font(12.5),
         pal::TEXT_SECONDARY,
     );
@@ -972,20 +1004,20 @@ pub fn paint_status_header(
         );
         fx += lw + vw + 26.0;
     };
-    fact("Aktif sürüm", active_sha);
-    fact("Dal", branch);
+    fact(tr("Aktif sürüm"), active_sha);
+    fact(tr("Dal"), branch);
     fact("Exe", active_exe);
 
     // Right: live state indicator
     let (state, tone) = if is_game_running {
-        ("Oyun çalışıyor".to_string(), pal::SUCCESS)
+        (tr("Oyun çalışıyor").to_string(), pal::SUCCESS)
     } else if is_building {
-        ("Derleniyor".to_string(), pal::INFO)
+        (tr("Derleniyor").to_string(), pal::INFO)
     } else {
         match commits_ahead {
-            Some(n) if n > 0 => (format!("{n} yeni commit"), pal::WARNING),
-            Some(_) => ("Güncel".to_string(), pal::SUCCESS),
-            None => ("Durum bilinmiyor".to_string(), pal::TEXT_MUTED),
+            Some(n) if n > 0 => (tf!("{0} yeni commit", n), pal::WARNING),
+            Some(_) => (tr("Güncel").to_string(), pal::SUCCESS),
+            None => (tr("Durum bilinmiyor").to_string(), pal::TEXT_MUTED),
         }
     };
     let sg = painter.layout_no_wrap(state, bold_font(13.0), pal::TEXT_PRIMARY);

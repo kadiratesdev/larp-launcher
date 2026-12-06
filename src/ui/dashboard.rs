@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::app::{LarpLauncherApp, NavTab};
 use crate::config::ConsoleMode;
 use crate::theme::{
@@ -58,13 +61,13 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 if is_running {
                     let elapsed = app.game_elapsed_display();
                     let sub = if app.game_input_ready {
-                        format!("Girdi Hazır • {elapsed}")
+                        tf!("Girdi Hazır • {0}", elapsed)
                     } else {
-                        format!("Pipeline Yükleniyor • {elapsed}")
+                        tf!("Pipeline Yükleniyor • {0}", elapsed)
                     };
                     if primary_button(
                         ui,
-                        "Oyunu durdur",
+                        tr("Oyunu durdur"),
                         Some(&sub),
                         Vec2::new(primary_w, 56.0),
                         pal::DANGER,
@@ -78,19 +81,14 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     }
                 } else {
                     let can_play = !is_building;
-                    let sub = format!(
-                        "{} • {} FPS • {}",
-                        app.config.launch.console_mode.short_label(),
-                        app.config.launch.frame_rate,
-                        if app.config.launch.mfg_unlocker {
+                    let sub = tf!("{0} • {1} FPS • {2}", app.config.launch.console_mode.short_label(), app.config.launch.frame_rate, if app.config.launch.mfg_unlocker {
                             "MFG"
                         } else {
                             "Standart"
-                        }
-                    );
+                        });
                     if primary_button(
                         ui,
-                        "Oyunu başlat",
+                        tr("Oyunu başlat"),
                         Some(&sub),
                         Vec2::new(primary_w, 56.0),
                         pal::ACCENT,
@@ -107,7 +105,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 if is_building {
                     if secondary_button(
                         ui,
-                        "Derlemeyi iptal et",
+                        tr("Derlemeyi iptal et"),
                         Vec2::new(build_w, 56.0),
                         pal::DANGER,
                         VectorIcon::Stop,
@@ -120,14 +118,14 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 } else {
                     let (btn_title, btn_sub, c1, c2) = match commits_ahead {
                         Some(n) if n > 0 => (
-                            format!("Güncelle ve derle (+{n})"),
-                            "Yeni commitleri çek ve kur".to_string(),
+                            tf!("Güncelle ve derle (+{0})", n),
+                            tr("Yeni commitleri çek ve kur").to_string(),
                             pal::BG_RAISED,
                             pal::WARNING,
                         ),
                         _ => (
-                            "Son sürümü derle".to_string(),
-                            format!("{} dalından üret", branch_label),
+                            tr("Son sürümü derle").to_string(),
+                            tf!("{0} dalından üret", branch_label),
                             pal::BG_RAISED,
                             pal::ACCENT,
                         ),
@@ -151,14 +149,14 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
                 if secondary_button(
                     ui,
-                    "Pipeline Preload",
+                    tr("Pipeline Preload"),
                     Vec2::new(secondary_w, 56.0),
                     pal::TEXT_SECONDARY,
                     VectorIcon::Bolt,
                     !is_running && !is_building,
                 )
                 .on_hover_text(
-                    "LARP_PRELOAD=1 ile shader/pipeline önbelleğini önceden derleyip çıkar.",
+                    tr("LARP_PRELOAD=1 ile shader/pipeline önbelleğini önceden derleyip çıkar."),
                 )
                 .clicked()
                 {
@@ -168,9 +166,9 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 if secondary_button(
                     ui,
                     if app.checking_github {
-                        "Kontrol…"
+                        tr("Kontrol…")
                     } else {
-                        "GitHub kontrol"
+                        tr("GitHub kontrol")
                     },
                     Vec2::new(secondary_w, 56.0),
                     pal::VIOLET,
@@ -194,7 +192,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                                 .color(pal::CYAN),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Derleme çıktısı →").clicked() {
+                            if ui.small_button(tr("Derleme çıktısı →")).clicked() {
                                 app.active_tab = NavTab::Build;
                             }
                             ui.label(
@@ -253,12 +251,12 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
     card(ui, Some(pal::PINK), |ui| {
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Hızlı ayarlar")
+                egui::RichText::new(tr("Hızlı ayarlar"))
                     .font(bold_font(14.5))
                     .color(pal::TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Tüm parametreler →").clicked() {
+                if ui.small_button(tr("Tüm parametreler →")).clicked() {
                     app.active_tab = NavTab::Settings;
                 }
             });
@@ -270,7 +268,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
         // Profile selector
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Profil")
+                egui::RichText::new(tr("Profil"))
                     .font(bold_font(12.0))
                     .color(pal::TEXT_SECONDARY),
             );
@@ -299,14 +297,14 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
         // Console Mode & FPS quick buttons
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                egui::RichText::new("Konsol")
+                egui::RichText::new(tr("Konsol"))
                     .font(bold_font(12.0))
                     .color(pal::TEXT_SECONDARY),
             );
             if ui
                 .selectable_label(
                     app.config.launch.console_mode == ConsoleMode::SeriesS,
-                    "Series S",
+                    tr("Series S"),
                 )
                 .clicked()
             {
@@ -316,7 +314,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
             if ui
                 .selectable_label(
                     app.config.launch.console_mode == ConsoleMode::SeriesX,
-                    "Series X",
+                    tr("Series X"),
                 )
                 .clicked()
             {
@@ -350,7 +348,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
         // Key quick switches matching GTA6 - CNF-Larp MFG.cmd
         ui.horizontal_wrapped(|ui| {
             if ui
-                .checkbox(&mut app.config.launch.mfg_unlocker, "MFG Unlocker")
+                .checkbox(&mut app.config.launch.mfg_unlocker, tr("MFG Unlocker"))
                 .changed()
             {
                 changed = true;
@@ -360,7 +358,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                 .launch
                 .fg_backend
                 .eq_ignore_ascii_case("streamline");
-            if ui.checkbox(&mut use_streamline, "Streamline FG").changed() {
+            if ui.checkbox(&mut use_streamline, tr("Streamline FG")).changed() {
                 app.config.launch.fg_backend = if use_streamline {
                     "streamline".to_string()
                 } else {
@@ -369,19 +367,19 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                 changed = true;
             }
             if ui
-                .checkbox(&mut app.config.launch.d3d12_dred, "D3D12 DRED")
+                .checkbox(&mut app.config.launch.d3d12_dred, tr("D3D12 DRED"))
                 .changed()
             {
                 changed = true;
             }
             if ui
-                .checkbox(&mut app.config.launch.skip_intro_arg, "İntro Atla")
+                .checkbox(&mut app.config.launch.skip_intro_arg, tr("İntro Atla"))
                 .changed()
             {
                 changed = true;
             }
             if ui
-                .checkbox(&mut app.config.launch.perf_overlay, "F9 Perf Panel")
+                .checkbox(&mut app.config.launch.perf_overlay, tr("F9 Perf Panel"))
                 .changed()
             {
                 changed = true;
@@ -392,8 +390,8 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                 .host_name
                 .eq_ignore_ascii_case("victory.exe");
             if ui
-                .checkbox(&mut tr_host, "TR Yama (victory.exe)")
-                .on_hover_text("LARP_HOST_NAME=victory.exe ayarlar (winmm.dll Türkçe yama için)")
+                .checkbox(&mut tr_host, tr("TR Yama (victory.exe)"))
+                .on_hover_text(tr("LARP_HOST_NAME=victory.exe ayarlar (winmm.dll Türkçe yama için)"))
                 .changed()
             {
                 app.config.launch.host_name = if tr_host {
@@ -421,31 +419,31 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
         ui.horizontal_wrapped(|ui| {
             status_pill(
                 ui,
-                if larp_ok { "Larp dizini OK" } else { "Larp dizini eksik" },
+                if larp_ok { tr("Larp dizini OK") } else { tr("Larp dizini eksik") },
                 if larp_ok { pal::MINT } else { pal::DANGER },
             );
             status_pill(
                 ui,
-                if game_ok { "Oyun exe OK" } else { "Oyun dizini eksik" },
+                if game_ok { tr("Oyun exe OK") } else { tr("Oyun dizini eksik") },
                 if game_ok { pal::MINT } else { pal::DANGER },
             );
             status_pill(
                 ui,
                 if exe_ok {
-                    "Aktif exe hazır"
+                    tr("Aktif exe hazır")
                 } else {
-                    "Exe yok → derle"
+                    tr("Exe yok → derle")
                 },
                 if exe_ok { pal::SUCCESS } else { pal::GOLD },
             );
             status_pill(
                 ui,
-                if shader_ok { "Shader-replace OK" } else { "Shader-replace yok" },
+                if shader_ok { tr("Shader-replace OK") } else { tr("Shader-replace yok") },
                 if shader_ok { pal::MINT } else { pal::GOLD },
             );
             status_pill(
                 ui,
-                if sl_ok { "Streamline OK" } else { "Streamline yok" },
+                if sl_ok { tr("Streamline OK") } else { tr("Streamline yok") },
                 if sl_ok { pal::SUCCESS } else { pal::TEXT_MUTED },
             );
         });
@@ -457,20 +455,20 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
     card(ui, Some(pal::CYAN), |ui| {
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Oturum logu")
+                egui::RichText::new(tr("Oturum logu"))
                     .font(bold_font(14.5))
                     .color(pal::TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Tüm loglar →").clicked() {
+                if ui.small_button(tr("Tüm loglar →")).clicked() {
                     app.active_tab = NavTab::Tools;
                 }
-                if ui.small_button("Temizle").clicked() {
+                if ui.small_button(tr("Temizle")).clicked() {
                     app.game_logs.clear();
                 }
                 if let Some(code) = app.last_game_exit_code {
                     let col = if code == 0 { pal::MINT } else { pal::GOLD };
-                    status_pill(ui, &format!("Çıkış kodu {code}"), col);
+                    status_pill(ui, &tf!("Çıkış kodu {0}", code), col);
                 }
             });
         });
@@ -496,7 +494,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                         if app.game_logs.is_empty() {
                             ui.label(
                                 egui::RichText::new(
-                                    "Oyun başlatıldığında stdout/stderr çıktısı burada canlı akar ve logs\\play-mfg.log dosyasına kaydedilir.",
+                                    tr("Oyun başlatıldığında stdout/stderr çıktısı burada canlı akar ve logs\\play-mfg.log dosyasına kaydedilir."),
                                 )
                                 .font(mono_font(11.0))
                                 .color(pal::TEXT_MUTED),
@@ -522,14 +520,14 @@ fn show_upstream_commits_card(app: &mut LarpLauncherApp, ui: &mut Ui, target_col
         ui.set_min_height((target_col_h - 32.0).max(320.0));
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Son commitler")
+                egui::RichText::new(tr("Son commitler"))
                     .font(bold_font(14.5))
                     .color(pal::TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(ref st) = app.remote_status {
                     ui.label(
-                        egui::RichText::new(format!("Son kontrol: {}", st.checked_at))
+                        egui::RichText::new(tf!("Son kontrol: {0}", st.checked_at))
                             .font(body_font(10.5))
                             .color(pal::TEXT_MUTED),
                     );
@@ -540,10 +538,14 @@ fn show_upstream_commits_card(app: &mut LarpLauncherApp, ui: &mut Ui, target_col
         ui.add_space(4.0);
 
         if let Some(ref err) = app.remote_error {
-            ui.label(
-                egui::RichText::new(format!("GitHub kontrol hatası: {err}"))
-                    .font(body_font(11.5))
-                    .color(pal::DANGER),
+            let (txt, col) = if app.remote_rate_limited {
+                (err.clone(), pal::GOLD)
+            } else {
+                (tf!("GitHub kontrol hatası: {0}", err), pal::DANGER)
+            };
+            ui.add(
+                egui::Label::new(egui::RichText::new(txt).font(body_font(11.5)).color(col))
+                    .wrap(),
             );
             ui.add_space(6.0);
         }
@@ -553,24 +555,24 @@ fn show_upstream_commits_card(app: &mut LarpLauncherApp, ui: &mut Ui, target_col
             ui.horizontal_wrapped(|ui| {
                 if let Some(ref rel) = st.latest_release_tag {
                     let rel_text = if let Some(ref dt) = st.latest_release_date {
-                        format!("Son release {rel} · {dt}")
+                        tf!("Son release {0} · {1}", rel, dt)
                     } else {
-                        format!("Son release {rel}")
+                        tf!("Son release {0}", rel)
                     };
                     status_pill(ui, &rel_text, pal::VIOLET);
                 }
                 if let Some(head) = st.latest_commits.first() {
                     status_pill(
                         ui,
-                        &format!("{} HEAD {}", st.branch, head.short_sha),
+                        &tf!("{0} HEAD {1}", st.branch, head.short_sha),
                         pal::NEUTRAL,
                     );
                 }
                 if let Some(n) = app.commits_ahead() {
                     if n == 0 {
-                        status_pill(ui, "En güncel sürüm kurulu", pal::MINT);
+                        status_pill(ui, tr("En güncel sürüm kurulu"), pal::MINT);
                     } else {
-                        status_pill(ui, &format!("{n} yeni commit bekliyor"), pal::GOLD);
+                        status_pill(ui, &tf!("{0} yeni commit bekliyor", n), pal::GOLD);
                     }
                 }
             });
@@ -629,9 +631,9 @@ fn show_upstream_commits_card(app: &mut LarpLauncherApp, ui: &mut Ui, target_col
                                             }),
                                     );
                                     if is_active_commit {
-                                        theme::status_pill(ui, "Kurulu", pal::MINT);
+                                        theme::status_pill(ui, tr("Kurulu"), pal::MINT);
                                     } else if is_new {
-                                        theme::status_pill(ui, "Yeni", pal::GOLD);
+                                        theme::status_pill(ui, tr("Yeni"), pal::GOLD);
                                     }
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -639,7 +641,7 @@ fn show_upstream_commits_card(app: &mut LarpLauncherApp, ui: &mut Ui, target_col
                                             if !commit.html_url.is_empty()
                                                 && ui
                                                     .small_button("GitHub")
-                                                    .on_hover_text("Commit sayfasını tarayıcıda aç")
+                                                    .on_hover_text(tr("Commit sayfasını tarayıcıda aç"))
                                                     .clicked()
                                             {
                                                 let _ = open::that(&commit.html_url);
@@ -658,7 +660,7 @@ fn show_upstream_commits_card(app: &mut LarpLauncherApp, ui: &mut Ui, target_col
                                         .color(pal::TEXT_PRIMARY),
                                 );
                                 ui.label(
-                                    egui::RichText::new(format!("yazar: {}", commit.author))
+                                    egui::RichText::new(tf!("yazar: {0}", commit.author))
                                         .font(body_font(10.0))
                                         .color(pal::TEXT_MUTED),
                                 );
@@ -668,13 +670,13 @@ fn show_upstream_commits_card(app: &mut LarpLauncherApp, ui: &mut Ui, target_col
                 });
         } else if app.checking_github {
             ui.label(
-                egui::RichText::new("GitHub commit geçmişi yükleniyor…")
+                egui::RichText::new(tr("GitHub commit geçmişi yükleniyor…"))
                     .font(body_font(12.0))
                     .color(pal::CYAN),
             );
         } else {
             ui.label(
-                egui::RichText::new("Commit listesini görmek için 'GitHub kontrol' butonunu kullanın.")
+                egui::RichText::new(tr("Commit listesini görmek için 'GitHub kontrol' butonunu kullanın."))
                     .font(body_font(12.0))
                     .color(pal::TEXT_MUTED),
             );

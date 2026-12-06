@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::config::LauncherConfig;
 use chrono::Local;
 use std::fs::{self, File};
@@ -62,19 +65,13 @@ pub fn spawn_game(
     thread::spawn(move || {
         let exe = config.paths.active_exe_path();
         if !exe.is_file() {
-            let _ = tx.send(GameEvent::Error(format!(
-                "Aktif çalıştırılabilir bulunamadı: {}\nÖnce 'Derleme & Güncelle' sekmesinden derleyin veya Larp dizinini kontrol edin.",
-                exe.display()
-            )));
+            let _ = tx.send(GameEvent::Error(tf!("Aktif çalıştırılabilir bulunamadı: {0}\nÖnce 'Derleme & Güncelle' sekmesinden derleyin veya Larp dizinini kontrol edin.", exe.display())));
             return;
         }
 
         let game_exe = config.paths.game_exe_path();
         if !game_exe.is_file() {
-            let _ = tx.send(GameEvent::Error(format!(
-                "Oyun yürütülebilir dosyası bulunamadı: {}\nLütfen Parametreler -> Dizinler bölümünden oyun klasörünü seçin.",
-                game_exe.display()
-            )));
+            let _ = tx.send(GameEvent::Error(tf!("Oyun yürütülebilir dosyası bulunamadı: {0}\nLütfen Parametreler -> Dizinler bölümünden oyun klasörünü seçin.", game_exe.display())));
             return;
         }
 
@@ -85,10 +82,7 @@ pub fn spawn_game(
 
         for dir in [&cache_dir, &data_dir, &logs_dir] {
             if let Err(e) = fs::create_dir_all(dir) {
-                let _ = tx.send(GameEvent::Error(format!(
-                    "Klasör oluşturulamadı ({}): {e}",
-                    dir.display()
-                )));
+                let _ = tx.send(GameEvent::Error(tf!("Klasör oluşturulamadı ({0}): {1}", dir.display(), e)));
                 return;
             }
         }
@@ -105,10 +99,7 @@ pub fn spawn_game(
         let log_file = match File::create(&log_path) {
             Ok(f) => Arc::new(Mutex::new(f)),
             Err(e) => {
-                let _ = tx.send(GameEvent::Error(format!(
-                    "Log dosyası açılamadı ({}): {e}",
-                    log_path.display()
-                )));
+                let _ = tx.send(GameEvent::Error(tf!("Log dosyası açılamadı ({0}): {1}", log_path.display(), e)));
                 return;
             }
         };
@@ -154,10 +145,7 @@ pub fn spawn_game(
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let _ = tx.send(GameEvent::Error(format!(
-                    "Oyun başlatılamadı ({}): {e}",
-                    exe.display()
-                )));
+                let _ = tx.send(GameEvent::Error(tf!("Oyun başlatılamadı ({0}): {1}", exe.display(), e)));
                 return;
             }
         };
@@ -225,8 +213,8 @@ pub fn spawn_game(
 
         let elapsed = started.elapsed().as_secs_f32();
         let footer = format!(
-            "=== Oyun kapandı | Çıkış kodu: {:?} | Süre: {:.1} sn ===",
-            exit_code, elapsed
+            "=== {} ===",
+            tf!("Oyun kapandı | Çıkış kodu: {0} | Süre: {1} sn", format!("{:?}", exit_code), format!("{:.1}", elapsed))
         );
         if let Ok(mut f) = log_file.lock() {
             let _ = writeln!(f, "{footer}");
@@ -248,7 +236,7 @@ pub fn run_larp_utility(
     args: &[&str],
 ) -> Result<String, String> {
     if !exe_path.is_file() {
-        return Err(format!("Çalıştırılabilir bulunamadı: {}", exe_path.display()));
+        return Err(tf!("Çalıştırılabilir bulunamadı: {0}", exe_path.display()));
     }
     let mut cmd = hidden_command(exe_path);
     cmd.current_dir(larp_dir);
@@ -258,7 +246,7 @@ pub fn run_larp_utility(
     cmd.args(args);
     let out = cmd
         .output()
-        .map_err(|e| format!("Komut çalıştırılamadı: {e}"))?;
+        .map_err(|e| tf!("Komut çalıştırılamadı: {0}", e))?;
     let mut combined = String::from_utf8_lossy(&out.stdout).to_string();
     let err = String::from_utf8_lossy(&out.stderr);
     if !err.trim().is_empty() {
@@ -270,18 +258,14 @@ pub fn run_larp_utility(
     if out.status.success() {
         Ok(combined.trim().to_string())
     } else {
-        Err(format!(
-            "Çıkış kodu {:?}:\n{}",
-            out.status.code(),
-            combined.trim()
-        ))
+        Err(tf!("Çıkış kodu {0}:\n{1}", format!("{:?}", out.status.code()), combined.trim()))
     }
 }
 
 /// Launch elevated UAC prompt to apply `larp.exe nv-profile --mb <mb>` (requires Admin on Windows).
 pub fn apply_nv_profile_elevated(exe_path: &Path, mb: u32) -> Result<(), String> {
     if !exe_path.is_file() {
-        return Err(format!("Çalıştırılabilir bulunamadı: {}", exe_path.display()));
+        return Err(tf!("Çalıştırılabilir bulunamadı: {0}", exe_path.display()));
     }
     let exe_str = exe_path.to_string_lossy().replace('\'', "''");
     let ps_script = format!(
@@ -290,11 +274,11 @@ pub fn apply_nv_profile_elevated(exe_path: &Path, mb: u32) -> Result<(), String>
     let status = hidden_command("powershell")
         .args(["-NoProfile", "-Command", &ps_script])
         .status()
-        .map_err(|e| format!("Yönetici izni başlatılamadı: {e}"))?;
+        .map_err(|e| tf!("Yönetici izni başlatılamadı: {0}", e))?;
     if status.success() {
         Ok(())
     } else {
-        Err("NVIDIA profili uygulanamadı veya UAC iptal edildi.".to_string())
+        Err(tr("NVIDIA profili uygulanamadı veya UAC iptal edildi.").to_string())
     }
 }
 

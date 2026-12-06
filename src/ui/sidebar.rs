@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::archive::format_bytes;
 use crate::app::{LarpLauncherApp, NavTab};
 use crate::theme::{self, VectorIcon, body_font, bold_font, mono_font, paint_icon, pal};
@@ -23,17 +26,17 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             // 2. Navigation
             let updates_ahead = app.commits_ahead();
             let nav_items: [(NavTab, &str, VectorIcon, Option<String>); 4] = [
-                (NavTab::Dashboard, "Ana ekran", VectorIcon::Play, None),
+                (NavTab::Dashboard, tr("Ana ekran"), VectorIcon::Play, None),
                 (
                     NavTab::Build,
-                    "Derleme",
+                    tr("Derleme"),
                     VectorIcon::Hammer,
                     updates_ahead
                         .filter(|&n| n > 0)
                         .map(|n| format!("+{n}")),
                 ),
-                (NavTab::Settings, "Parametreler", VectorIcon::Sliders, None),
-                (NavTab::Tools, "Loglar ve araçlar", VectorIcon::Terminal, None),
+                (NavTab::Settings, tr("Parametreler"), VectorIcon::Sliders, None),
+                (NavTab::Tools, tr("Loglar ve araçlar"), VectorIcon::Terminal, None),
             ];
 
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -57,7 +60,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             // 3. Version archive
             ui.horizontal(|ui| {
                 ui.add_space(18.0);
-                theme::overline(ui, "SÜRÜM ARŞİVİ");
+                theme::overline(ui, tr("SÜRÜM ARŞİVİ"));
                 ui.label(
                     egui::RichText::new(format!("{}", app.archive_manifest.entries.len()))
                         .font(bold_font(10.5))
@@ -65,7 +68,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(16.0);
-                    if small_icon_btn(ui, VectorIcon::Refresh, pal::TEXT_SECONDARY, "Arşivi yenile")
+                    if small_icon_btn(ui, VectorIcon::Refresh, pal::TEXT_SECONDARY, tr("Arşivi yenile"))
                         .clicked()
                     {
                         app.refresh_archive_state();
@@ -76,10 +79,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 ui.add_space(18.0);
                 ui.label(
-                    egui::RichText::new(format!(
-                        "Sabit ad: {} · pipeline korunur",
-                        app.config.paths.active_exe_name
-                    ))
+                    egui::RichText::new(tf!("Sabit ad: {0} · pipeline korunur", app.config.paths.active_exe_name))
                     .font(body_font(11.0))
                     .color(pal::TEXT_MUTED),
                 );
@@ -92,7 +92,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                     ui.add(
                         egui::TextEdit::singleline(&mut app.archive_filter)
                             .desired_width(248.0)
-                            .hint_text("Commit, dal veya etiket ara…"),
+                            .hint_text(tr("Commit, dal veya etiket ara…")),
                     );
                 });
             }
@@ -133,7 +133,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                             .show(ui, |ui| {
                                 ui.set_width(236.0);
                                 ui.label(
-                                    egui::RichText::new("Mevcut aktif exe henüz arşivde değil")
+                                    egui::RichText::new(tr("Mevcut aktif exe henüz arşivde değil"))
                                         .font(bold_font(11.0))
                                         .color(pal::GOLD),
                                 );
@@ -147,7 +147,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                     .color(pal::TEXT_SECONDARY),
                                 );
                                 ui.add_space(4.0);
-                                if ui.small_button("Şimdi arşive kaydet").clicked() {
+                                if ui.small_button(tr("Şimdi arşive kaydet")).clicked() {
                                     snapshot_active_now = true;
                                 }
                             });
@@ -164,14 +164,14 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                             .show(ui, |ui| {
                                 ui.set_width(232.0);
                                 ui.label(
-                                    egui::RichText::new("Henüz arşivlenmiş sürüm yok")
+                                    egui::RichText::new(tr("Henüz arşivlenmiş sürüm yok"))
                                         .font(bold_font(12.0))
                                         .color(pal::TEXT_PRIMARY),
                                 );
                                 ui.add_space(4.0);
                                 ui.label(
                                     egui::RichText::new(
-                                        "Yeni derleme yaptığınızda önceki sürümler otomatik burada arşivlenir. Tek tıkla geri dönebilirsiniz.",
+                                        tr("Yeni derleme yaptığınızda önceki sürümler otomatik burada arşivlenir. Tek tıkla geri dönebilirsiniz."),
                                     )
                                     .font(body_font(11.0))
                                     .color(pal::TEXT_MUTED),
@@ -179,10 +179,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                 if !app.legacy_backups.is_empty() {
                                     ui.add_space(8.0);
                                     if ui
-                                        .button(format!(
-                                            "{} eski yedek bulundu · aktar",
-                                            app.legacy_backups.len()
-                                        ))
+                                        .button(tf!("{0} eski yedek bulundu · aktar", app.legacy_backups.len()))
                                         .clicked()
                                     {
                                         open_tools_import = true;
@@ -246,9 +243,9 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
                                                 if is_active {
-                                                    theme::status_pill(ui, "Aktif", pal::ACCENT);
+                                                    theme::status_pill(ui, tr("Aktif"), pal::ACCENT);
                                                 } else if entry.pinned {
-                                                    theme::status_pill(ui, "Sabit", pal::WARNING);
+                                                    theme::status_pill(ui, tr("Sabit"), pal::WARNING);
                                                 }
                                             },
                                         );
@@ -262,16 +259,16 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                                 &mut app.editing_archive_label,
                                             )
                                             .desired_width(226.0)
-                                            .hint_text("Özel etiket yazın..."),
+                                            .hint_text(tr("Özel etiket yazın...")),
                                         );
                                         ui.horizontal(|ui| {
-                                            if ui.small_button("Kaydet").clicked() {
+                                            if ui.small_button(tr("Kaydet")).clicked() {
                                                 save_label = Some((
                                                     entry.id.clone(),
                                                     app.editing_archive_label.clone(),
                                                 ));
                                             }
-                                            if ui.small_button("İptal").clicked() {
+                                            if ui.small_button(tr("İptal")).clicked() {
                                                 cancel_label = true;
                                             }
                                         });
@@ -310,7 +307,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                             let btn = ui.add_enabled(
                                                 can_switch,
                                                 egui::Button::new(
-                                                    egui::RichText::new("Aktif yap")
+                                                    egui::RichText::new(tr("Aktif yap"))
                                                         .font(bold_font(11.0))
                                                         .color(pal::TEXT_PRIMARY),
                                                 )
@@ -320,7 +317,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                             );
                                             if btn
                                                 .on_hover_text(
-                                                    "Bu sürümü aynı exe adıyla aktif eder (pipeline cache korunur)",
+                                                    tr("Bu sürümü aynı exe adıyla aktif eder (pipeline cache korunur)"),
                                                 )
                                                 .clicked()
                                             {
@@ -328,7 +325,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                             }
                                         } else {
                                             ui.label(
-                                                egui::RichText::new("Şu an kurulu")
+                                                egui::RichText::new(tr("Şu an kurulu"))
                                                     .font(bold_font(11.0))
                                                     .color(pal::SUCCESS),
                                             );
@@ -342,7 +339,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                                         ui,
                                                         VectorIcon::Trash,
                                                         pal::DANGER,
-                                                        "Arşivden sil",
+                                                        tr("Arşivden sil"),
                                                     )
                                                     .clicked()
                                                     {
@@ -358,9 +355,9 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                                         pal::TEXT_MUTED
                                                     },
                                                     if entry.pinned {
-                                                        "Sabitlemeyi kaldır"
+                                                        tr("Sabitlemeyi kaldır")
                                                     } else {
-                                                        "Sabitle (silinmeye karşı koru)"
+                                                        tr("Sabitle (silinmeye karşı koru)")
                                                     },
                                                 )
                                                 .clicked()
@@ -370,13 +367,13 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                                                 if ui
                                                     .add(
                                                         egui::Button::new(
-                                                            egui::RichText::new("Not")
+                                                            egui::RichText::new(tr("Not"))
                                                                 .font(body_font(10.0))
                                                                 .color(pal::TEXT_SECONDARY),
                                                         )
                                                         .frame(false),
                                                     )
-                                                    .on_hover_text("Etiket / not düzenle")
+                                                    .on_hover_text(tr("Etiket / not düzenle"))
                                                     .clicked()
                                                 {
                                                     start_edit_label = Some((

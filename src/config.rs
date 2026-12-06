@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,15 +15,15 @@ pub enum ConsoleMode {
 impl ConsoleMode {
     pub fn label(&self) -> &'static str {
         match self {
-            ConsoleMode::SeriesS => "Xbox Series S (Düşük VRAM / Önerilen)",
-            ConsoleMode::SeriesX => "Xbox Series X (Yüksek Kalite / 16GB+ VRAM)",
+            ConsoleMode::SeriesS => tr("Xbox Series S (Düşük VRAM / Önerilen)"),
+            ConsoleMode::SeriesX => tr("Xbox Series X (Yüksek Kalite / 16GB+ VRAM)"),
         }
     }
 
     pub fn short_label(&self) -> &'static str {
         match self {
-            ConsoleMode::SeriesS => "SERIES S",
-            ConsoleMode::SeriesX => "SERIES X",
+            ConsoleMode::SeriesS => tr("SERIES S"),
+            ConsoleMode::SeriesX => tr("SERIES X"),
         }
     }
 }
@@ -35,9 +38,9 @@ pub enum BuildProfile {
 impl BuildProfile {
     pub fn label(&self) -> &'static str {
         match self {
-            BuildProfile::Release => "Release (Standart / En Hızlı)",
-            BuildProfile::Diag => "Diagnostics (Hata Ayıklama + Release Hızı)",
-            BuildProfile::Tracy => "Tracy Profiler",
+            BuildProfile::Release => tr("Release (Standart / En Hızlı)"),
+            BuildProfile::Diag => tr("Diagnostics (Hata Ayıklama + Release Hızı)"),
+            BuildProfile::Tracy => tr("Tracy Profiler"),
         }
     }
 
@@ -68,9 +71,9 @@ pub enum ToolchainMode {
 impl ToolchainMode {
     pub fn label(&self) -> String {
         match self {
-            ToolchainMode::Auto => "Otomatik (Repo rust-toolchain.toml)".to_string(),
-            ToolchainMode::Stable => "stable (RUSTUP_TOOLCHAIN=stable)".to_string(),
-            ToolchainMode::Custom(name) => format!("Özel: {name}"),
+            ToolchainMode::Auto => tr("Otomatik (Repo rust-toolchain.toml)").to_string(),
+            ToolchainMode::Stable => tr("stable (RUSTUP_TOOLCHAIN=stable)").to_string(),
+            ToolchainMode::Custom(name) => tf!("Özel: {0}", name),
         }
     }
 }
@@ -279,7 +282,7 @@ impl Default for BuildConfig {
             run_tests_before_build: false,
             sync_shader_replace: true,
             auto_check_updates: true,
-            auto_check_interval_mins: 15,
+            auto_check_interval_mins: 30,
         }
     }
 }
@@ -467,6 +470,23 @@ pub struct LauncherConfig {
     pub launch: LaunchConfig,
     pub active_profile_name: String,
     pub profiles: Vec<NamedProfile>,
+    /// UI language; `None` until the user picks one (first run detects the system language).
+    pub language: Option<crate::i18n::Lang>,
+    pub window: WindowState,
+    /// Optional GitHub token (raises the API limit from 60 to 5000 requests/hour).
+    pub github_token: String,
+    /// Check GitHub releases at startup and update the launcher itself.
+    pub auto_update: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowState {
+    pub width: f32,
+    pub height: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub maximized: bool,
 }
 
 impl Default for LauncherConfig {
@@ -509,6 +529,10 @@ impl Default for LauncherConfig {
             launch,
             active_profile_name: "CNF-Larp MFG (Series S + TR)".to_string(),
             profiles,
+            language: None,
+            window: WindowState::default(),
+            github_token: String::new(),
+            auto_update: true,
         }
     }
 }
@@ -523,7 +547,11 @@ impl LauncherConfig {
         let path = Self::config_file_path();
         if path.is_file() {
             if let Ok(raw) = fs::read_to_string(&path) {
-                if let Ok(cfg) = serde_json::from_str::<LauncherConfig>(&raw) {
+                if let Ok(mut cfg) = serde_json::from_str::<LauncherConfig>(&raw) {
+                    // The old default of 15 minutes was what exhausted the API limit.
+                    if cfg.build.auto_check_interval_mins <= 15 {
+                        cfg.build.auto_check_interval_mins = 30;
+                    }
                     return cfg;
                 }
             }
@@ -536,11 +564,11 @@ impl LauncherConfig {
     pub fn save(&self) -> Result<(), String> {
         let path = Self::config_file_path();
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Ayar klasörü oluşturulamadı: {e}"))?;
+            fs::create_dir_all(parent).map_err(|e| tf!("Ayar klasörü oluşturulamadı: {0}", e))?;
         }
         let json = serde_json::to_string_pretty(self)
-            .map_err(|e| format!("Ayarlar serileştirilemedi: {e}"))?;
-        fs::write(&path, json).map_err(|e| format!("Ayarlar kaydedilemedi: {e}"))
+            .map_err(|e| tf!("Ayarlar serileştirilemedi: {0}", e))?;
+        fs::write(&path, json).map_err(|e| tf!("Ayarlar kaydedilemedi: {0}", e))
     }
 
     /// Build exact CLI arguments to pass to `<active_exe_name>` directly (no .cmd or .ps1 needed).
@@ -934,11 +962,11 @@ impl LauncherConfig {
     pub fn sync_compat_files(&self) -> Result<(), String> {
         let larp_dir = self.paths.larp_path();
         if !larp_dir.exists() {
-            return Err(format!("Larp klasörü bulunamadı: {}", larp_dir.display()));
+            return Err(tf!("Larp klasörü bulunamadı: {0}", larp_dir.display()));
         }
         if !self.paths.game_dir.trim().is_empty() {
             fs::write(larp_dir.join("game-dir.txt"), self.paths.game_dir.trim())
-                .map_err(|e| format!("game-dir.txt yazılamadı: {e}"))?;
+                .map_err(|e| tf!("game-dir.txt yazılamadı: {0}", e))?;
         }
         let fr = match self.launch.frame_rate.trim() {
             "30" | "40" | "60" => self.launch.frame_rate.trim(),
@@ -953,7 +981,7 @@ impl LauncherConfig {
             "; Larp-Launcher tarafından senkronize edildi\nframe_rate = {fr}\nstream_budget = {sb}\n"
         );
         fs::write(larp_dir.join("options.ini"), ini)
-            .map_err(|e| format!("options.ini yazılamadı: {e}"))?;
+            .map_err(|e| tf!("options.ini yazılamadı: {0}", e))?;
         Ok(())
     }
 }
@@ -997,7 +1025,7 @@ pub fn import_from_ps1_script(
     paths: &mut PathConfig,
 ) -> Result<usize, String> {
     let raw = fs::read_to_string(script_path)
-        .map_err(|e| format!("Script okunamadı ({}): {e}", script_path.display()))?;
+        .map_err(|e| tf!("Script okunamadı ({0}): {1}", script_path.display(), e))?;
     let mut imported = 0usize;
 
     for raw_line in raw.lines() {

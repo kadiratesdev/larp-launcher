@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::app::LarpLauncherApp;
 use crate::config::{BuildProfile, ToolchainMode};
 use crate::theme::{
@@ -17,22 +20,22 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             // Header
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("Derleme ve güncelleme")
+                    egui::RichText::new(tr("Derleme ve güncelleme"))
                         .font(display_font(22.0))
                         .color(pal::TEXT_PRIMARY),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Araç zincirini yenile").clicked() {
+                    if ui.small_button(tr("Araç zincirini yenile")).clicked() {
                         app.refresh_toolchain();
                     }
-                    if ui.small_button("GitHub kontrol").clicked() {
+                    if ui.small_button(tr("GitHub kontrol")).clicked() {
                         app.check_github_updates();
                     }
                 });
             });
             ui.label(
                 egui::RichText::new(
-                    "Release beklemeden gamingwithhomie/larp reposunun en son commitini derleyin. Sabit exe adı korunur, eski sürüm sol menüde arşivlenir.",
+                    tr("Release beklemeden gamingwithhomie/larp reposunun en son commitini derleyin. Sabit exe adı korunur, eski sürüm sol menüde arşivlenir."),
                 )
                 .font(body_font(12.0))
                 .color(pal::TEXT_SECONDARY),
@@ -48,7 +51,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             let mut changed = false;
             card(ui, Some(pal::PINK), |ui| {
                 ui.label(
-                    egui::RichText::new("Kaynak ve derleme ayarları")
+                    egui::RichText::new(tr("Kaynak ve derleme ayarları"))
                         .font(bold_font(14.5))
                         .color(pal::TEXT_PRIMARY),
                 );
@@ -58,7 +61,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     .num_columns(2)
                     .spacing([14.0, 8.0])
                     .show(ui, |ui| {
-                        ui.label("GitHub Repo URL:");
+                        ui.label(tr("GitHub Repo URL:"));
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
@@ -69,7 +72,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                             {
                                 changed = true;
                             }
-                            ui.label("API Slug:");
+                            ui.label(tr("API Slug:"));
                             if ui
                                 .add(
                                     egui::TextEdit::singleline(&mut app.config.build.repo_slug)
@@ -82,16 +85,19 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         });
                         ui.end_row();
 
-                        ui.label("Dal (Branch) & PR #:");
+                        ui.label(tr("Dal (Branch) & PR #:"));
                         ui.horizontal(|ui| {
-                            let branches: Vec<String> = app
-                                .remote_status
-                                .as_ref()
-                                .map(|s| s.branches.clone())
-                                .unwrap_or_else(|| {
-                                    vec!["main".to_string(), "amd-test".to_string()]
-                                });
-                            egui::ComboBox::from_id_salt("build_branch_combo")
+                            let branches: Vec<String> = if !app.branches.is_empty() {
+                                app.branches.clone()
+                            } else {
+                                app.remote_status
+                                    .as_ref()
+                                    .map(|s| s.branches.clone())
+                                    .unwrap_or_else(|| {
+                                        vec!["main".to_string(), "amd-test".to_string()]
+                                    })
+                            };
+                            let combo = egui::ComboBox::from_id_salt("build_branch_combo")
                                 .selected_text(&app.config.build.branch)
                                 .width(200.0)
                                 .show_ui(ui, |ui| {
@@ -108,16 +114,20 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                                         }
                                     }
                                 });
+                            // Branch list is fetched lazily: only once the picker is opened.
+                            if combo.inner.is_some() {
+                                app.request_branches();
+                            }
 
-                            ui.label("PR # (opsiyonel):");
+                            ui.label(tr("PR # (opsiyonel):"));
                             if ui
                                 .add(
                                     egui::TextEdit::singleline(&mut app.config.build.pr_number)
                                         .desired_width(90.0)
-                                        .hint_text("Örn: 1492"),
+                                        .hint_text(tr("Örn: 1492")),
                                 )
                                 .on_hover_text(
-                                    "Bir Pull Request numarası girerseniz dal yerine o PR kodu çekilip derlenir. Boş bırakılırsa seçili dal derlenir.",
+                                    tr("Bir Pull Request numarası girerseniz dal yerine o PR kodu çekilip derlenir. Boş bırakılırsa seçili dal derlenir."),
                                 )
                                 .changed()
                             {
@@ -126,7 +136,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         });
                         ui.end_row();
 
-                        ui.label("Derleme Profili:");
+                        ui.label(tr("Derleme Profili:"));
                         ui.horizontal(|ui| {
                             egui::ComboBox::from_id_salt("build_profile_combo")
                                 .selected_text(app.config.build.profile.label())
@@ -167,7 +177,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         });
                         ui.end_row();
 
-                        ui.label("Rust Toolchain:");
+                        ui.label(tr("Rust Toolchain:"));
                         ui.horizontal(|ui| {
                             let tc_label = app.config.build.toolchain.label();
                             egui::ComboBox::from_id_salt("build_tc_combo")
@@ -180,7 +190,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                                                 app.config.build.toolchain,
                                                 ToolchainMode::Auto
                                             ),
-                                            "Otomatik (Repo rust-toolchain.toml)",
+                                            tr("Otomatik (Repo rust-toolchain.toml)"),
                                         )
                                         .clicked()
                                     {
@@ -193,7 +203,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                                                 app.config.build.toolchain,
                                                 ToolchainMode::Stable
                                             ),
-                                            "stable (RUSTUP_TOOLCHAIN=stable)",
+                                            tr("stable (RUSTUP_TOOLCHAIN=stable)"),
                                         )
                                         .clicked()
                                     {
@@ -206,7 +216,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                                                 app.config.build.toolchain,
                                                 ToolchainMode::Custom(_)
                                             ),
-                                            "Özel toolchain...",
+                                            tr("Özel toolchain..."),
                                         )
                                         .clicked()
                                     {
@@ -234,7 +244,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         });
                         ui.end_row();
 
-                        ui.label("DXC & Paralel İş:");
+                        ui.label(tr("DXC & Paralel İş:"));
                         ui.horizontal(|ui| {
                             ui.label("LARP_DXC_JOBS:");
                             if ui
@@ -247,12 +257,12 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                             {
                                 changed = true;
                             }
-                            ui.label("Özel DXC yolu:");
+                            ui.label(tr("Özel DXC yolu:"));
                             if ui
                                 .add(
                                     egui::TextEdit::singleline(&mut app.config.build.dxc_path)
                                         .desired_width(240.0)
-                                        .hint_text("Otomatik (Windows SDK)"),
+                                        .hint_text(tr("Otomatik (Windows SDK)")),
                                 )
                                 .changed()
                             {
@@ -261,7 +271,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         });
                         ui.end_row();
 
-                        ui.label("Yerel Kaynak Klasörü:");
+                        ui.label(tr("Yerel Kaynak Klasörü:"));
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
@@ -272,14 +282,14 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                             {
                                 changed = true;
                             }
-                            if ui.button("Seç...").clicked() {
+                            if ui.button(tr("Seç...")).clicked() {
                                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                     app.config.paths.source_dir =
                                         dir.to_string_lossy().to_string();
                                     changed = true;
                                 }
                             }
-                            if ui.button("Aç").clicked() {
+                            if ui.button(tr("Aç")).clicked() {
                                 let p = app.config.paths.source_path();
                                 if p.exists() {
                                     let _ = open::that(p);
@@ -294,7 +304,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     if ui
                         .checkbox(
                             &mut app.config.build.sync_shader_replace,
-                            "Derlenen replacement shader'ları bin\\shader-replace klasörüne senkronize et",
+                            tr("Derlenen replacement shader'ları bin\\shader-replace klasörüne senkronize et"),
                         )
                         .changed()
                     {
@@ -303,7 +313,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     if ui
                         .checkbox(
                             &mut app.config.build.run_tests_before_build,
-                            "Derlemeden önce cargo test --workspace çalıştır",
+                            tr("Derlemeden önce cargo test --workspace çalıştır"),
                         )
                         .changed()
                     {
@@ -312,7 +322,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     if ui
                         .checkbox(
                             &mut app.config.build.auto_check_updates,
-                            "Otomatik GitHub güncelleme kontrolü",
+                            tr("Otomatik GitHub güncelleme kontrolü"),
                         )
                         .changed()
                     {
@@ -329,11 +339,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     .inner_margin(egui::Margin::same(9))
                     .show(ui, |ui| {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "Pipeline koruması: yeni build her zaman '{}' adıyla kurulur, önceki sürüm SHA-256 doğrulaması ile '{}' klasörüne arşivlenir. Cargo target\\ klasörü korunduğu için sonraki güncellemeler saniyeler içinde derlenir.",
-                                app.config.paths.active_exe_name,
-                                app.config.paths.resolved_archive_dir().display()
-                            ))
+                            egui::RichText::new(tf!("Pipeline koruması: yeni build her zaman '{0}' adıyla kurulur, önceki sürüm SHA-256 doğrulaması ile '{1}' klasörüne arşivlenir. Cargo target\\ klasörü korunduğu için sonraki güncellemeler saniyeler içinde derlenir.", app.config.paths.active_exe_name, app.config.paths.resolved_archive_dir().display()))
                             .font(body_font(11.5))
                             .color(pal::TEXT_SECONDARY),
                         );
@@ -346,7 +352,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     if is_building {
                         if secondary_button(
                             ui,
-                            "Derlemeyi iptal et",
+                            tr("Derlemeyi iptal et"),
                             Vec2::new(220.0, 52.0),
                             pal::DANGER,
                             VectorIcon::Stop,
@@ -359,8 +365,8 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     } else {
                         if primary_button(
                             ui,
-                            "Çek, derle ve kur",
-                            Some("Arşivle, sabit adla kur"),
+                            tr("Çek, derle ve kur"),
+                            Some(tr("Arşivle, sabit adla kur")),
                             Vec2::new(280.0, 52.0),
                             pal::ACCENT,
                             Color32::WHITE,
@@ -415,17 +421,17 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             card(ui, Some(pal::VIOLET), |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("Derleme çıktısı")
+                        egui::RichText::new(tr("Derleme çıktısı"))
                             .font(bold_font(14.5))
                             .color(pal::TEXT_PRIMARY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Temizle").clicked() {
+                        if ui.small_button(tr("Temizle")).clicked() {
                             app.build_logs.clear();
                         }
-                        if ui.small_button("Kopyala").clicked() {
+                        if ui.small_button(tr("Kopyala")).clicked() {
                             ui.ctx().copy_text(app.build_logs.join("\n"));
-                            app.push_toast("Derleme logu panoya kopyalandı.", false);
+                            app.push_toast(tr("Derleme logu panoya kopyalandı."), false);
                         }
                     });
                 });
@@ -447,7 +453,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                                 if app.build_logs.is_empty() {
                                     ui.label(
                                         egui::RichText::new(
-                                            "Henüz derleme çıktısı yok. 'Çek, derle ve kur' butonuna bastığınızda git ve cargo çıktıları burada canlı akacaktır.",
+                                            tr("Henüz derleme çıktısı yok. 'Çek, derle ve kur' butonuna bastığınızda git ve cargo çıktıları burada canlı akacaktır."),
                                         )
                                         .font(mono_font(11.0))
                                         .color(pal::TEXT_MUTED),
@@ -470,9 +476,18 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
 fn build_line_color(line: &str) -> Color32 {
     let t = line.trim();
-    if t.starts_with("error") || t.starts_with("[HATA]") || t.contains("error[E") {
+    const ERR: [&str; 9] = [
+        "[HATA]", "[ERROR]", "[错误]", "[ОШИБКА]", "[ERREUR]", "[BŁĄD]", "[ERRO]", "[FEHLER]", "[ERROR ",
+    ];
+    const CANCEL: [&str; 8] = [
+        "[İPTAL]", "[CANCELLED]", "[已取消]", "[CANCELADO]", "[ОТМЕНА]", "[ANNULÉ]", "[ANULOWANO]", "[ABGEBROCHEN]",
+    ];
+    if t.starts_with("error")
+        || ERR.iter().any(|p| t.starts_with(p))
+        || t.contains("error[E")
+    {
         pal::DANGER
-    } else if t.starts_with("warning") || t.starts_with("[İPTAL]") {
+    } else if t.starts_with("warning") || CANCEL.iter().any(|p| t.starts_with(p)) {
         pal::GOLD
     } else if t.starts_with("Finished")
         || t.starts_with("[DEPLOY]")
@@ -509,31 +524,31 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
     card(ui, Some(pal::CYAN), |ui| {
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Derleme araçları")
+                egui::RichText::new(tr("Derleme araçları"))
                     .font(bold_font(14.5))
                     .color(pal::TEXT_PRIMARY),
             );
             if !checked {
-                status_pill(ui, "Denetleniyor…", pal::INFO);
+                status_pill(ui, tr("Denetleniyor…"), pal::INFO);
             } else if missing.is_empty() {
-                status_pill(ui, "Hepsi hazır", pal::SUCCESS);
+                status_pill(ui, tr("Hepsi hazır"), pal::SUCCESS);
             } else {
-                status_pill(ui, &format!("{} eksik", missing.len()), pal::WARNING);
+                status_pill(ui, &tf!("{0} eksik", missing.len()), pal::WARNING);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let note = if !checked {
                     String::new()
                 } else if let Some(v) = &extra.winget {
-                    format!("winget {v}")
+                    tf!("winget {0}", v)
                 } else {
-                    "winget yok, doğrudan indirme".to_string()
+                    tr("winget yok, doğrudan indirme").to_string()
                 };
                 ui.label(egui::RichText::new(note).font(mono_font(10.5)).color(pal::TEXT_MUTED));
             });
         });
         ui.label(
             egui::RichText::new(
-                "larp'ı Windows'ta derlemek için gerekenler. Eksikleri tek tuşla kurabilir, kurulu araçları da yeniden kurup onarabilirsiniz. Hiçbir şey kaldırılmaz.",
+                tr("larp'ı Windows'ta derlemek için gerekenler. Eksikleri tek tuşla kurabilir, kurulu araçları da yeniden kurup onarabilirsiniz. Hiçbir şey kaldırılmaz."),
             )
             .font(body_font(12.0))
             .color(pal::TEXT_SECONDARY),
@@ -548,13 +563,13 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.set_min_height(38.0);
                 let (text, tone) = match &step {
-                    Some(StepState::Waiting) => ("Bekliyor", pal::TEXT_SECONDARY),
-                    Some(StepState::Running) => ("Kuruluyor…", pal::INFO),
-                    Some(StepState::Done) => ("Tamam", pal::SUCCESS),
-                    Some(StepState::Failed(_)) => ("Hata", pal::DANGER),
-                    None if !checked => ("Denetleniyor", pal::TEXT_SECONDARY),
-                    None if *ok => ("Hazır", pal::SUCCESS),
-                    None => ("Eksik", pal::WARNING),
+                    Some(StepState::Waiting) => (tr("Bekliyor"), pal::TEXT_SECONDARY),
+                    Some(StepState::Running) => (tr("Kuruluyor…"), pal::INFO),
+                    Some(StepState::Done) => (tr("Tamam"), pal::SUCCESS),
+                    Some(StepState::Failed(_)) => (tr("Hata"), pal::DANGER),
+                    None if !checked => (tr("Denetleniyor"), pal::TEXT_SECONDARY),
+                    None if *ok => (tr("Hazır"), pal::SUCCESS),
+                    None => (tr("Eksik"), pal::WARNING),
                 };
                 ui.allocate_ui_with_layout(
                     Vec2::new(92.0, 22.0),
@@ -588,7 +603,7 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     if matches!(step, Some(StepState::Running)) {
                         ui.spinner();
                     } else {
-                        let label = if checked && *ok { "Yeniden kur / onar" } else { "Kur" };
+                        let label = if checked && *ok { tr("Yeniden kur / onar") } else { tr("Kur") };
                         let w = if checked && *ok { 138.0 } else { 70.0 };
                         let resp = ui.add_enabled(
                             !running && checked,
@@ -609,11 +624,11 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             let force_all = app.tools.force_all;
-            let title = if force_all { "Hepsini yeniden kur / onar" } else { "Eksikleri tek tuşla kur" };
+            let title = if force_all { tr("Hepsini yeniden kur / onar") } else { tr("Eksikleri tek tuşla kur") };
             let sub = if force_all {
-                "Kurulu olanlar dahil tüm araçlar".to_string()
+                tr("Kurulu olanlar dahil tüm araçlar").to_string()
             } else if missing.is_empty() {
-                "Eksik araç yok".to_string()
+                tr("Eksik araç yok").to_string()
             } else {
                 missing.iter().map(|m| m.label()).collect::<Vec<_>>().join(", ")
             };
@@ -641,7 +656,7 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 ui.add_enabled_ui(!running, |ui| {
                     ui.checkbox(
                         &mut app.tools.force_all,
-                        "Kurulu olsa da yeniden kur / onar",
+                        tr("Kurulu olsa da yeniden kur / onar"),
                     );
                 });
                 if running {
@@ -653,7 +668,7 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
                             .desired_width(150.0)
                             .text(format!("{}/{}", app.tools.done, app.tools.total)),
                         );
-                        if ui.small_button("İptal").clicked() {
+                        if ui.small_button(tr("İptal")).clicked() {
                             cancel = true;
                         }
                     });
@@ -664,7 +679,7 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.label(
             egui::RichText::new(
-                "Not: Visual Studio Build Tools birkaç GB iner ve yönetici izni (UAC) ister; kurulum birkaç dakika sürebilir. İşlem bitene kadar uygulamayı kapatmayın.",
+                tr("Not: Visual Studio Build Tools birkaç GB iner ve yönetici izni (UAC) ister; kurulum birkaç dakika sürebilir. İşlem bitene kadar uygulamayı kapatmayın."),
             )
             .font(body_font(11.5))
             .color(pal::TEXT_MUTED),

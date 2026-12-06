@@ -63,6 +63,35 @@ mod imp {
         0 // stop after the first top-level window of the UI thread
     }
 
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, pv: *mut c_void, win_ini: u32) -> i32;
+    }
+
+    /// Primary monitor work area (x, y, w, h) in logical pixels, taskbar excluded.
+    pub fn work_area() -> Option<(f32, f32, f32, f32)> {
+        let mut r = Rect::default();
+        let ok = unsafe { SystemParametersInfoW(0x0030, 0, &mut r as *mut Rect as *mut c_void, 0) };
+        if ok == 0 || r.right <= r.left || r.bottom <= r.top {
+            return None;
+        }
+        Some((
+            r.left as f32,
+            r.top as f32,
+            (r.right - r.left) as f32,
+            (r.bottom - r.top) as f32,
+        ))
+    }
+
     pub fn apply_to_ui_thread_window() {
         unsafe {
             EnumThreadWindows(GetCurrentThreadId(), apply, 0);
@@ -77,3 +106,13 @@ pub fn apply() {
 
 #[cfg(not(windows))]
 pub fn apply() {}
+
+#[cfg(windows)]
+pub fn work_area() -> Option<(f32, f32, f32, f32)> {
+    imp::work_area()
+}
+
+#[cfg(not(windows))]
+pub fn work_area() -> Option<(f32, f32, f32, f32)> {
+    None
+}

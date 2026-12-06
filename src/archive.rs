@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -59,14 +62,14 @@ pub struct LegacyBackupCandidate {
 
 pub fn sha256_file(path: &Path) -> Result<(String, u64), String> {
     let mut file =
-        File::open(path).map_err(|e| format!("Dosya açılamadı ({}): {e}", path.display()))?;
+        File::open(path).map_err(|e| tf!("Dosya açılamadı ({0}): {1}", path.display(), e))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut total = 0u64;
     loop {
         let n = file
             .read(&mut buf)
-            .map_err(|e| format!("Dosya okunamadı ({}): {e}", path.display()))?;
+            .map_err(|e| tf!("Dosya okunamadı ({0}): {1}", path.display(), e))?;
         if n == 0 {
             break;
         }
@@ -96,11 +99,11 @@ pub fn load_manifest(archive_dir: &Path) -> ArchiveManifest {
 
 pub fn save_manifest(archive_dir: &Path, manifest: &ArchiveManifest) -> Result<(), String> {
     fs::create_dir_all(archive_dir)
-        .map_err(|e| format!("Arşiv klasörü oluşturulamadı: {e}"))?;
+        .map_err(|e| tf!("Arşiv klasörü oluşturulamadı: {0}", e))?;
     let json = serde_json::to_string_pretty(manifest)
-        .map_err(|e| format!("Arşiv manifesti serileştirilemedi: {e}"))?;
+        .map_err(|e| tf!("Arşiv manifesti serileştirilemedi: {0}", e))?;
     fs::write(manifest_path(archive_dir), json)
-        .map_err(|e| format!("Arşiv manifesti kaydedilemedi: {e}"))
+        .map_err(|e| tf!("Arşiv manifesti kaydedilemedi: {0}", e))
 }
 
 pub fn inspect_active_binary(
@@ -173,7 +176,7 @@ pub fn ensure_active_is_archived(
     }
 
     fs::create_dir_all(archive_dir)
-        .map_err(|e| format!("Arşiv klasörü oluşturulamadı: {e}"))?;
+        .map_err(|e| tf!("Arşiv klasörü oluşturulamadı: {0}", e))?;
 
     let now = Local::now();
     let stamp = now.format("%Y%m%d-%H%M%S").to_string();
@@ -183,7 +186,7 @@ pub fn ensure_active_is_archived(
     let dest = archive_dir.join(&archive_filename);
 
     fs::copy(active_exe_path, &dest)
-        .map_err(|e| format!("Mevcut sürüm arşivlenemedi: {e}"))?;
+        .map_err(|e| tf!("Mevcut sürüm arşivlenemedi: {0}", e))?;
 
     let modified_str = fs::metadata(active_exe_path)
         .and_then(|m| m.modified())
@@ -199,19 +202,16 @@ pub fn ensure_active_is_archived(
         commit_sha: String::new(),
         short_sha: format!("~{short_hash}"),
         branch: "mevcut".to_string(),
-        commit_message: format!(
-            "Önceki aktif çalıştırılabilir ({})",
-            active_exe_path
+        commit_message: tf!("Önceki aktif çalıştırılabilir ({0})", active_exe_path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or("larp.exe")
-        ),
+                .unwrap_or("larp.exe")),
         commit_date: modified_str.clone(),
         built_at: now.format("%d.%m.%Y %H:%M").to_string(),
         profile: "snapshot".to_string(),
         sha256: sha,
         size_bytes: size,
-        label: "Otomatik Yedek".to_string(),
+        label: tr("Otomatik Yedek").to_string(),
         pinned: false,
     };
 
@@ -224,11 +224,11 @@ pub fn ensure_active_is_archived(
 /// Uses a staging copy + backup swap so a failure or file lock never corrupts the active binary.
 pub fn deploy_exe_atomic(src_exe: &Path, active_exe_path: &Path) -> Result<(), String> {
     if !src_exe.is_file() {
-        return Err(format!("Kaynak exe bulunamadı: {}", src_exe.display()));
+        return Err(tf!("Kaynak exe bulunamadı: {0}", src_exe.display()));
     }
     if let Some(parent) = active_exe_path.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("Hedef bin klasörü oluşturulamadı: {e}"))?;
+            .map_err(|e| tf!("Hedef bin klasörü oluşturulamadı: {0}", e))?;
     }
 
     let staging = active_exe_path.with_extension("exe.larp_staging");
@@ -237,14 +237,12 @@ pub fn deploy_exe_atomic(src_exe: &Path, active_exe_path: &Path) -> Result<(), S
     let _ = fs::remove_file(&old_bak);
 
     fs::copy(src_exe, &staging)
-        .map_err(|e| format!("Geçici kopya oluşturulamadı: {e}"))?;
+        .map_err(|e| tf!("Geçici kopya oluşturulamadı: {0}", e))?;
 
     if active_exe_path.exists() {
         if let Err(e) = fs::rename(active_exe_path, &old_bak) {
             let _ = fs::remove_file(&staging);
-            return Err(format!(
-                "Aktif dosya değiştirilemedi (oyun şu an açık olabilir, önce kapatın): {e}"
-            ));
+            return Err(tf!("Aktif dosya değiştirilemedi (oyun şu an açık olabilir, önce kapatın): {0}", e));
         }
     }
 
@@ -254,7 +252,7 @@ pub fn deploy_exe_atomic(src_exe: &Path, active_exe_path: &Path) -> Result<(), S
             let _ = fs::rename(&old_bak, active_exe_path);
         }
         let _ = fs::remove_file(&staging);
-        return Err(format!("Yeni sürüm aktif edilemedi: {e}"));
+        return Err(tf!("Yeni sürüm aktif edilemedi: {0}", e));
     }
 
     let _ = fs::remove_file(&old_bak);
@@ -280,7 +278,7 @@ pub fn archive_and_deploy_new_build(
     // 2. Hash compiled binary
     let (sha, size) = sha256_file(compiled_exe)?;
     fs::create_dir_all(archive_dir)
-        .map_err(|e| format!("Arşiv klasörü oluşturulamadı: {e}"))?;
+        .map_err(|e| tf!("Arşiv klasörü oluşturulamadı: {0}", e))?;
 
     let now = Local::now();
     let stamp = now.format("%Y%m%d-%H%M%S").to_string();
@@ -314,7 +312,7 @@ pub fn archive_and_deploy_new_build(
         let archive_filename = format!("larp_{short_sha}_{stamp}.exe");
         let dest = archive_dir.join(&archive_filename);
         fs::copy(compiled_exe, &dest)
-            .map_err(|e| format!("Yeni derleme arşive kopyalanamadı: {e}"))?;
+            .map_err(|e| tf!("Yeni derleme arşive kopyalanamadı: {0}", e))?;
 
         let entry = ArchivedBuild {
             id,
@@ -355,11 +353,11 @@ pub fn restore_archived_build(
         .iter()
         .find(|e| e.id == entry_id)
         .cloned()
-        .ok_or_else(|| "Arşiv kaydı bulunamadı.".to_string())?;
+        .ok_or_else(|| tr("Arşiv kaydı bulunamadı.").to_string())?;
 
     let src = archive_dir.join(&entry.archive_filename);
     if !src.is_file() {
-        return Err(format!("Arşiv dosyası eksik: {}", src.display()));
+        return Err(tf!("Arşiv dosyası eksik: {0}", src.display()));
     }
 
     deploy_exe_atomic(&src, active_exe_path)?;
@@ -376,9 +374,9 @@ pub fn delete_archived_build(
         .entries
         .iter()
         .position(|e| e.id == entry_id)
-        .ok_or_else(|| "Arşiv kaydı bulunamadı.".to_string())?;
+        .ok_or_else(|| tr("Arşiv kaydı bulunamadı.").to_string())?;
     if manifest.entries[idx].pinned {
-        return Err("Sabitlenmiş (pinned) sürüm silinemez. Önce sabitlemeyi kaldırın.".to_string());
+        return Err(tr("Sabitlenmiş (pinned) sürüm silinemez. Önce sabitlemeyi kaldırın.").to_string());
     }
     let removed = manifest.entries.remove(idx);
     let file_path = archive_dir.join(&removed.archive_filename);
@@ -394,7 +392,7 @@ pub fn sync_shader_replace(src_dir: &Path, dst_dir: &Path) -> Result<(usize, usi
         return Ok((0, 0));
     }
     fs::create_dir_all(dst_dir)
-        .map_err(|e| format!("shader-replace klasörü oluşturulamadı: {e}"))?;
+        .map_err(|e| tf!("shader-replace klasörü oluşturulamadı: {0}", e))?;
 
     let mut copied = 0usize;
     let mut skipped = 0usize;
@@ -409,14 +407,14 @@ fn sync_dir_recursive(
     skipped: &mut usize,
 ) -> Result<(), String> {
     let entries = fs::read_dir(src)
-        .map_err(|e| format!("Shader klasörü okunamadı ({}): {e}", src.display()))?;
+        .map_err(|e| tf!("Shader klasörü okunamadı ({0}): {1}", src.display(), e))?;
     for entry in entries.flatten() {
         let src_path = entry.path();
         let name = entry.file_name();
         let dst_path = dst.join(&name);
         if src_path.is_dir() {
             fs::create_dir_all(&dst_path)
-                .map_err(|e| format!("Alt klasör oluşturulamadı ({}): {e}", dst_path.display()))?;
+                .map_err(|e| tf!("Alt klasör oluşturulamadı ({0}): {1}", dst_path.display(), e))?;
             sync_dir_recursive(&src_path, &dst_path, copied, skipped)?;
         } else if src_path.is_file() {
             let ext = src_path
@@ -439,7 +437,7 @@ fn sync_dir_recursive(
                 *skipped += 1;
             } else {
                 fs::copy(&src_path, &dst_path).map_err(|e| {
-                    format!("Shader kopyalanamadı ({}): {e}", src_path.display())
+                    tf!("Shader kopyalanamadı ({0}): {1}", src_path.display(), e)
                 })?;
                 *copied += 1;
             }
@@ -506,7 +504,7 @@ pub fn import_legacy_exe(
     }
 
     fs::create_dir_all(archive_dir)
-        .map_err(|e| format!("Arşiv klasörü oluşturulamadı: {e}"))?;
+        .map_err(|e| tf!("Arşiv klasörü oluşturulamadı: {0}", e))?;
 
     let orig_name = src_path
         .file_name()
@@ -532,12 +530,12 @@ pub fn import_legacy_exe(
     if move_file {
         if fs::rename(src_path, &dest).is_err() {
             fs::copy(src_path, &dest)
-                .map_err(|e| format!("Yedek kopyalanamadı: {e}"))?;
+                .map_err(|e| tf!("Yedek kopyalanamadı: {0}", e))?;
             let _ = fs::remove_file(src_path);
         }
     } else {
         fs::copy(src_path, &dest)
-            .map_err(|e| format!("Yedek arşive kopyalanamadı: {e}"))?;
+            .map_err(|e| tf!("Yedek arşive kopyalanamadı: {0}", e))?;
     }
 
     let entry = ArchivedBuild {
@@ -546,7 +544,7 @@ pub fn import_legacy_exe(
         commit_sha: String::new(),
         short_sha: format!("~{short_hash}"),
         branch: "yedek".to_string(),
-        commit_message: format!("İçe aktarıldı: {orig_name}"),
+        commit_message: tf!("İçe aktarıldı: {0}", orig_name),
         commit_date: dt.format("%d.%m.%Y %H:%M").to_string(),
         built_at: dt.format("%d.%m.%Y %H:%M").to_string(),
         profile: "imported".to_string(),
@@ -567,11 +565,11 @@ pub fn format_bytes(bytes: u64) -> String {
     const GB: f64 = MB * 1024.0;
     let b = bytes as f64;
     if b >= GB {
-        format!("{:.2} GB", b / GB)
+        tf!("{0} GB", format!("{:.2}", b / GB))
     } else if b >= MB {
-        format!("{:.1} MB", b / MB)
+        tf!("{0} MB", format!("{:.1}", b / MB))
     } else if b >= KB {
-        format!("{:.0} KB", b / KB)
+        tf!("{0} KB", format!("{:.0}", b / KB))
     } else {
         format!("{bytes} B")
     }
