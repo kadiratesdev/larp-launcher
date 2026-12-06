@@ -5,6 +5,7 @@ mod archive;
 mod builder;
 mod config;
 mod github;
+mod installer;
 mod runner;
 mod theme;
 mod ui;

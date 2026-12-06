@@ -6,7 +6,7 @@ use crate::archive::{
 use crate::builder::{
     BuildEvent, BuildPhase, ToolchainReport, detect_toolchain, spawn_build_pipeline,
 };
-use crate::config::LauncherConfig;
+use crate::config::{LauncherConfig, ToolchainMode};
 use crate::github::{RepoRemoteStatus, count_commits_ahead, fetch_repo_status};
 use crate::runner::{
     DiskStats, GameEvent, apply_nv_profile_elevated, compute_disk_stats, run_larp_utility,
@@ -79,6 +79,8 @@ pub struct LarpLauncherApp {
     // Toolchain state
     pub toolchain: ToolchainReport,
     toolchain_rx: Option<Receiver<ToolchainReport>>,
+    pub toolchain_checked: bool,
+    pub tools: crate::installer::InstallerState,
 
     // Build state
     pub build_phase: BuildPhase,
@@ -158,6 +160,8 @@ impl LarpLauncherApp {
 
             toolchain: ToolchainReport::default(),
             toolchain_rx: None,
+            toolchain_checked: false,
+            tools: crate::installer::InstallerState::new(),
 
             build_phase: BuildPhase::Idle,
             build_progress: 0.0,
@@ -427,6 +431,26 @@ impl LarpLauncherApp {
         thread::spawn(move || {
             let _ = tx.send(detect_toolchain(&dxc_override));
         });
+        let custom = match &self.config.build.toolchain {
+            ToolchainMode::Custom(c) => Some(c.clone()),
+            _ => None,
+        };
+        self.tools.start_detect(
+            self.config.paths.source_path(),
+            self.config.build.repo_slug.clone(),
+            self.config.build.branch.clone(),
+            custom,
+        );
+    }
+
+    /// Start the one-click prerequisite installer for the given tools.
+    pub fn start_tool_install(&mut self, ids: &[crate::installer::ToolId], force: bool) {
+        let items = ids
+            .iter()
+            .map(|&id| crate::installer::InstallItem { id, force })
+            .collect();
+        self.tools.log.clear();
+        self.tools.start_install(items);
     }
 
     pub fn refresh_disk_stats(&mut self) {
@@ -604,8 +628,20 @@ impl LarpLauncherApp {
         if let Some(ref rx) = self.toolchain_rx {
             if let Ok(report) = rx.try_recv() {
                 self.toolchain = report;
+                self.toolchain_checked = true;
                 self.toolchain_rx = None;
             }
+        }
+
+        // 2b. Prerequisite installer events
+        let tools_out = self.tools.poll();
+        if let Some(path) = tools_out.path {
+            // SAFETY: only the UI thread mutates the environment, and only after an install step.
+            unsafe { std::env::set_var("PATH", path) };
+        }
+        if tools_out.finished {
+            self.push_toast("Araç kurulumu bitti, durum yeniden denetleniyor", false);
+            self.refresh_toolchain();
         }
 
         // 3. Disk stats receiver
@@ -750,6 +786,7 @@ impl LarpLauncherApp {
         if self.is_building()
             || self.is_game_running()
             || self.checking_github
+            || self.tools.running
             || self.computing_disk_stats
             || self.toast.is_some()
         {
@@ -839,7 +876,7 @@ impl eframe::App for LarpLauncherApp {
             if let Some(img) = captured_img {
                 let _ = write_color_image_bmp(Path::new(out_path), &img);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else if !self.capture_requested && self.capture_frames >= 20 {
+            } else if !self.capture_requested && self.capture_frames >= std::env::var("LARP_CAPTURE_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(20) {
                 self.capture_requested = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
                     egui::UserData::default(),

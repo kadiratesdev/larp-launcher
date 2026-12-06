@@ -39,90 +39,8 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             );
             ui.add_space(10.0);
 
-            // 1. Toolchain Health Card
-            card(ui, Some(pal::CYAN), |ui| {
-                ui.label(
-                    egui::RichText::new("Araç zinciri")
-                        .font(bold_font(14.5))
-                        .color(pal::TEXT_PRIMARY),
-                );
-                ui.add_space(6.0);
-                let tc = &app.toolchain;
-                ui.horizontal_wrapped(|ui| {
-                    status_pill(
-                        ui,
-                        &tc.git_version
-                            .as_deref()
-                            .map(|v| format!("Git: {v}"))
-                            .unwrap_or_else(|| "Git bulunamadı".to_string()),
-                        if tc.git_version.is_some() {
-                            pal::MINT
-                        } else {
-                            pal::DANGER
-                        },
-                    );
-                    status_pill(
-                        ui,
-                        &tc.cargo_version
-                            .as_deref()
-                            .map(|v| format!("Cargo: {v}"))
-                            .unwrap_or_else(|| "Cargo bulunamadı".to_string()),
-                        if tc.cargo_version.is_some() {
-                            pal::MINT
-                        } else {
-                            pal::DANGER
-                        },
-                    );
-                    status_pill(
-                        ui,
-                        if tc.dxc_path.is_some() {
-                            "DXC hazır"
-                        } else {
-                            "DXC yok (Windows SDK)"
-                        },
-                        if tc.dxc_path.is_some() {
-                            pal::MINT
-                        } else {
-                            pal::DANGER
-                        },
-                    );
-                    status_pill(
-                        ui,
-                        if tc.vs_build_tools_found {
-                            "VS C++ Build Tools hazır"
-                        } else {
-                            "VS C++ Build Tools eksik"
-                        },
-                        if tc.vs_build_tools_found {
-                            pal::MINT
-                        } else {
-                            pal::GOLD
-                        },
-                    );
-                });
-                if let Some(ref dxc) = tc.dxc_path {
-                    ui.add_space(4.0);
-                    let mut info = format!("DXC: {}", dxc.display());
-                    if let Some(ref rc) = tc.rustc_version {
-                        info.push_str(&format!("  •  {rc}"));
-                    }
-                    if !tc.rustup_toolchains.is_empty() {
-                        info.push_str(&format!(
-                            "  •  Kurulu toolchain'ler: {}",
-                            tc.rustup_toolchains.len()
-                        ));
-                    }
-                    ui.label(
-                        egui::RichText::new(info)
-                            .font(mono_font(10.5))
-                            .color(if tc.is_ready() {
-                                pal::TEXT_MUTED
-                            } else {
-                                pal::GOLD
-                            }),
-                    );
-                }
-            });
+            // 1. Build tools (detection + one-click install)
+            show_tools_card(app, ui);
 
             ui.add_space(10.0);
 
@@ -566,5 +484,233 @@ fn build_line_color(line: &str) -> Color32 {
         pal::CYAN
     } else {
         pal::TEXT_SECONDARY
+    }
+}
+
+
+fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    use crate::installer::{StepState, ToolId, tool_status};
+
+    let checked = app.toolchain_checked && app.tools.extra.is_some();
+    let extra = app.tools.extra.clone().unwrap_or_default();
+    let running = app.tools.running;
+    let rows: Vec<(ToolId, bool, String)> = ToolId::ALL
+        .iter()
+        .map(|&id| {
+            let (ok, detail) = tool_status(id, &app.toolchain, &extra);
+            (id, ok, detail)
+        })
+        .collect();
+    let missing: Vec<ToolId> = rows.iter().filter(|r| !r.1).map(|r| r.0).collect();
+
+    let mut start: Option<(Vec<ToolId>, bool)> = None;
+    let mut cancel = false;
+
+    card(ui, Some(pal::CYAN), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Derleme araçları")
+                    .font(bold_font(14.5))
+                    .color(pal::TEXT_PRIMARY),
+            );
+            if !checked {
+                status_pill(ui, "Denetleniyor…", pal::INFO);
+            } else if missing.is_empty() {
+                status_pill(ui, "Hepsi hazır", pal::SUCCESS);
+            } else {
+                status_pill(ui, &format!("{} eksik", missing.len()), pal::WARNING);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let note = if !checked {
+                    String::new()
+                } else if let Some(v) = &extra.winget {
+                    format!("winget {v}")
+                } else {
+                    "winget yok, doğrudan indirme".to_string()
+                };
+                ui.label(egui::RichText::new(note).font(mono_font(10.5)).color(pal::TEXT_MUTED));
+            });
+        });
+        ui.label(
+            egui::RichText::new(
+                "larp'ı Windows'ta derlemek için gerekenler. Eksikleri tek tuşla kurabilir, kurulu araçları da yeniden kurup onarabilirsiniz. Hiçbir şey kaldırılmaz.",
+            )
+            .font(body_font(12.0))
+            .color(pal::TEXT_SECONDARY),
+        );
+        ui.add_space(8.0);
+
+        for (i, (id, ok, detail)) in rows.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(2.0);
+            }
+            let step = app.tools.states.get(id).cloned();
+            ui.horizontal(|ui| {
+                ui.set_min_height(38.0);
+                let (text, tone) = match &step {
+                    Some(StepState::Waiting) => ("Bekliyor", pal::TEXT_SECONDARY),
+                    Some(StepState::Running) => ("Kuruluyor…", pal::INFO),
+                    Some(StepState::Done) => ("Tamam", pal::SUCCESS),
+                    Some(StepState::Failed(_)) => ("Hata", pal::DANGER),
+                    None if !checked => ("Denetleniyor", pal::TEXT_SECONDARY),
+                    None if *ok => ("Hazır", pal::SUCCESS),
+                    None => ("Eksik", pal::WARNING),
+                };
+                ui.allocate_ui_with_layout(
+                    Vec2::new(92.0, 22.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        status_pill(ui, text, tone);
+                    },
+                );
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.label(
+                        egui::RichText::new(id.label())
+                            .font(bold_font(13.0))
+                            .color(pal::TEXT_PRIMARY),
+                    );
+                    let sub = match &step {
+                        Some(StepState::Failed(e)) => e.clone(),
+                        _ if checked && *ok => detail.clone(),
+                        _ => id.why().to_string(),
+                    };
+                    let col = match &step {
+                        Some(StepState::Failed(_)) => pal::DANGER,
+                        _ => pal::TEXT_MUTED,
+                    };
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(sub).font(mono_font(10.5)).color(col))
+                            .truncate(),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if matches!(step, Some(StepState::Running)) {
+                        ui.spinner();
+                    } else {
+                        let label = if checked && *ok { "Yeniden kur / onar" } else { "Kur" };
+                        let w = if checked && *ok { 138.0 } else { 70.0 };
+                        let resp = ui.add_enabled(
+                            !running && checked,
+                            egui::Button::new(egui::RichText::new(label).font(bold_font(12.0)))
+                                .min_size(Vec2::new(w, 28.0)),
+                        );
+                        if resp.clicked() {
+                            start = Some((vec![*id], *ok));
+                        }
+                    }
+                });
+            });
+            if i + 1 < rows.len() {
+                crate::theme::divider(ui);
+            }
+        }
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let force_all = app.tools.force_all;
+            let title = if force_all { "Hepsini yeniden kur / onar" } else { "Eksikleri tek tuşla kur" };
+            let sub = if force_all {
+                "Kurulu olanlar dahil tüm araçlar".to_string()
+            } else if missing.is_empty() {
+                "Eksik araç yok".to_string()
+            } else {
+                missing.iter().map(|m| m.label()).collect::<Vec<_>>().join(", ")
+            };
+            let enabled = checked && !running && (force_all || !missing.is_empty());
+            if primary_button(
+                ui,
+                title,
+                Some(&sub),
+                Vec2::new(330.0, 46.0),
+                pal::ACCENT,
+                Color32::WHITE,
+                VectorIcon::Download,
+                enabled,
+            )
+            .clicked()
+            {
+                start = Some(if force_all {
+                    (ToolId::ALL.to_vec(), true)
+                } else {
+                    (missing.clone(), false)
+                });
+            }
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.add_enabled_ui(!running, |ui| {
+                    ui.checkbox(
+                        &mut app.tools.force_all,
+                        "Kurulu olsa da yeniden kur / onar",
+                    );
+                });
+                if running {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::ProgressBar::new(
+                                app.tools.done as f32 / app.tools.total.max(1) as f32,
+                            )
+                            .desired_width(150.0)
+                            .text(format!("{}/{}", app.tools.done, app.tools.total)),
+                        );
+                        if ui.small_button("İptal").clicked() {
+                            cancel = true;
+                        }
+                    });
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(
+                "Not: Visual Studio Build Tools birkaç GB iner ve yönetici izni (UAC) ister; kurulum birkaç dakika sürebilir. İşlem bitene kadar uygulamayı kapatmayın.",
+            )
+            .font(body_font(11.5))
+            .color(pal::TEXT_MUTED),
+        );
+
+        if running || !app.tools.log.is_empty() {
+            ui.add_space(8.0);
+            egui::Frame::NONE
+                .fill(pal::BG_CONSOLE)
+                .stroke(Stroke::new(1.0, pal::BORDER_SUBTLE))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ScrollArea::vertical()
+                        .id_salt("tools_install_log")
+                        .max_height(170.0)
+                        .auto_shrink([false, true])
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            for line in &app.tools.log {
+                                let col = if line.starts_with('✖') || line.contains("hata") {
+                                    pal::DANGER
+                                } else if line.starts_with('✔') {
+                                    pal::SUCCESS
+                                } else if line.starts_with('>') || line.starts_with('━') {
+                                    pal::TEXT_BODY
+                                } else {
+                                    pal::TEXT_SECONDARY
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(line).font(mono_font(10.5)).color(col),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        });
+                });
+        }
+    });
+
+    if cancel {
+        app.tools.cancel();
+    }
+    if let Some((ids, force)) = start {
+        app.start_tool_install(&ids, force);
     }
 }
