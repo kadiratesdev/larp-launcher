@@ -149,7 +149,7 @@ impl LarpLauncherApp {
             let _ = config.save();
         }
         crate::i18n::set_lang(lang);
-        theme::install_fonts(&cc.egui_ctx, lang == crate::i18n::Lang::Zh);
+        theme::install_fonts(&cc.egui_ctx);
         theme::apply_theme(&cc.egui_ctx);
         let archive_dir = config.paths.resolved_archive_dir();
         let archive_manifest = load_manifest(&archive_dir);
@@ -284,12 +284,8 @@ impl LarpLauncherApp {
     }
 
     pub fn set_language(&mut self, lang: crate::i18n::Lang, ctx: &egui::Context) {
-        let was_zh = crate::i18n::lang() == crate::i18n::Lang::Zh;
         crate::i18n::set_lang(lang);
         self.config.language = Some(lang);
-        if was_zh != (lang == crate::i18n::Lang::Zh) {
-            theme::install_fonts(ctx, lang == crate::i18n::Lang::Zh);
-        }
         self.save_config();
         ctx.request_repaint();
     }

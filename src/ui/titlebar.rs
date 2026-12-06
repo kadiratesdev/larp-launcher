@@ -142,6 +142,13 @@ fn language_selector(app: &mut LarpLauncherApp, ui: &mut Ui, bar: Rect, rx: f32)
     if resp.clicked() {
         ui.memory_mut(|m| m.toggle_popup(id));
     }
+    // Capture hook: LARP_OPEN_LANG=1 opens the picker once.
+    static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if std::env::var_os("LARP_OPEN_LANG").is_some()
+        && !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        ui.memory_mut(|m| m.open_popup(id));
+    }
     let mut picked: Option<crate::i18n::Lang> = None;
     egui::popup::popup_below_widget(
         ui,

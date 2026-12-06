@@ -115,7 +115,7 @@ static INTER_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
 
 /// Bundled Inter (OFL, full Turkish coverage) for UI text, system Cascadia/Consolas
 /// for monospace, Segoe UI as a glyph fallback.
-pub fn install_fonts(ctx: &egui::Context, with_cjk: bool) {
+pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
     fonts.font_data.insert(
@@ -157,9 +157,9 @@ pub fn install_fonts(ctx: &egui::Context, with_cjk: bool) {
         &mut fonts,
     );
 
-    // CJK glyphs come from a system font, loaded only while the UI language needs it.
-    let has_cjk = with_cjk
-        && load_font(
+    // CJK glyphs come from a system font, always appended as a fallback (the language
+    // picker shows native names such as 中文 regardless of the active language).
+    let has_cjk = load_font(
             "sys_cjk",
             &[
                 r"C:\Windows\Fonts\msyh.ttc",
