@@ -1,0 +1,412 @@
+use crate::app::{LarpLauncherApp, ToolsSubTab};
+use crate::archive::format_bytes;
+use crate::theme::{body_font, bold_font, display_font, mono_font, status_pill, pal, card};
+use egui::{CornerRadius, ScrollArea, Stroke, Ui};
+
+pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("Loglar ve araçlar")
+                .font(display_font(22.0))
+                .color(pal::TEXT_PRIMARY),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("Disk İstatistiklerini Yenile").clicked() {
+                app.refresh_disk_stats();
+            }
+            if ui.small_button("Larp Klasörünü Aç").clicked() {
+                let p = app.config.paths.larp_path();
+                if p.exists() {
+                    let _ = open::that(p);
+                }
+            }
+        });
+    });
+
+    ui.add_space(8.0);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let tabs = [
+            (ToolsSubTab::Utilities, "Araçlar ve disk"),
+            (ToolsSubTab::LegacyImport, "Eski yedekler"),
+            (ToolsSubTab::LogViewer, "Log görüntüleyici"),
+            (ToolsSubTab::ControlsIni, "controls.ini"),
+        ];
+        for (tab, label) in tabs {
+            let sel = app.tools_subtab == tab;
+            let btn = crate::theme::tab_button(ui, label, sel);
+            if btn.clicked() {
+                app.tools_subtab = tab;
+                if tab == ToolsSubTab::ControlsIni && app.controls_ini_buffer.is_empty() {
+                    app.load_controls_ini_file();
+                } else if tab == ToolsSubTab::LogViewer && app.disk_log_buffer.is_empty() {
+                    app.reload_disk_log();
+                }
+            }
+        }
+    });
+    crate::theme::divider(ui);
+
+    ui.add_space(14.0);
+
+    ScrollArea::vertical()
+        .id_salt("tools_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| match app.tools_subtab {
+            ToolsSubTab::Utilities => show_utilities_tab(app, ui),
+            ToolsSubTab::LegacyImport => show_legacy_import_tab(app, ui),
+            ToolsSubTab::LogViewer => show_log_viewer_tab(app, ui),
+            ToolsSubTab::ControlsIni => show_controls_ini_tab(app, ui),
+        });
+}
+
+fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    // 1. Built-in larp CLI utilities
+    card(ui, Some(pal::PINK), |ui| {
+        ui.label(
+            egui::RichText::new("Larp araçları")
+                .font(bold_font(14.5))
+                .color(pal::TEXT_PRIMARY),
+        );
+        ui.label(
+            egui::RichText::new(
+                "NVIDIA sürücüsünün 512 MiB shader heap limitini (0x887A0005 çökmesi) tek tıkla kontrol edin veya uygulayın.",
+            )
+            .font(body_font(11.5))
+            .color(pal::TEXT_SECONDARY),
+        );
+        ui.add_space(8.0);
+
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("nv-profile Durumunu Kontrol Et").clicked() {
+                app.run_utility_command(&["nv-profile"]);
+            }
+            if ui
+                .button("nv-profile 2048 MB Uygula (12GB+ VRAM, Admin)")
+                .clicked()
+            {
+                app.run_nv_profile_admin(2048);
+            }
+            if ui
+                .button("nv-profile 1024 MB Uygula (8-10GB VRAM, Admin)")
+                .clicked()
+            {
+                app.run_nv_profile_admin(1024);
+            }
+            if ui.button("zip-logs Paketle").clicked() {
+                app.run_utility_command(&["zip-logs"]);
+            }
+            if ui.button("larp config Göster").clicked() {
+                app.run_utility_command(&["config"]);
+            }
+        });
+
+        if !app.utility_output.is_empty() {
+            ui.add_space(8.0);
+            egui::Frame::NONE
+                .fill(pal::BG_CONSOLE)
+                .stroke(Stroke::new(1.0, pal::BORDER_SUBTLE))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(&app.utility_output)
+                            .font(mono_font(11.0))
+                            .color(pal::TEXT_BODY),
+                    );
+                });
+        }
+    });
+
+    ui.add_space(10.0);
+
+    // 2. Disk & Folder Explorer
+    card(ui, Some(pal::CYAN), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Disk kullanımı ve klasörler")
+                    .font(bold_font(14.5))
+                    .color(pal::TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if app.computing_disk_stats {
+                    status_pill(ui, "Hesaplanıyor...", pal::GOLD);
+                } else if ui.small_button("Hesapla").clicked() {
+                    app.refresh_disk_stats();
+                }
+            });
+        });
+
+        ui.add_space(8.0);
+        let d = &app.disk_stats;
+        let rows = [
+            (
+                "Pipeline Önbelleği (Korunan)",
+                d.pipelines_bytes,
+                if app.config.paths.pipeline_cache_dir.trim().is_empty() {
+                    app.config.paths.resolved_cache_dir().join("pipelines")
+                } else {
+                    std::path::PathBuf::from(app.config.paths.pipeline_cache_dir.trim())
+                },
+                pal::MINT,
+            ),
+            (
+                "Toplam Cache Klasörü",
+                d.cache_bytes,
+                app.config.paths.resolved_cache_dir(),
+                pal::CYAN,
+            ),
+            (
+                "Oyun Kayıtları & Ayarlar (data\\)",
+                d.data_bytes,
+                app.config.paths.resolved_data_dir(),
+                pal::GOLD,
+            ),
+            (
+                "Sürüm Arşivi (larp-archive\\)",
+                d.archive_bytes,
+                app.config.paths.resolved_archive_dir(),
+                pal::PINK,
+            ),
+            (
+                "Cargo Derleme Önbelleği (repo\\target\\)",
+                d.repo_target_bytes,
+                app.config.paths.source_path().join("target"),
+                pal::VIOLET,
+            ),
+        ];
+
+        egui::Grid::new("disk_stats_grid")
+            .num_columns(3)
+            .spacing([16.0, 8.0])
+            .show(ui, |ui| {
+                for (name, bytes, path, col) in rows {
+                    ui.label(egui::RichText::new(name).font(bold_font(12.0)));
+                    status_pill(ui, &format_bytes(bytes), col);
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Klasörü Aç").clicked() && path.exists() {
+                            let _ = open::that(&path);
+                        }
+                        ui.label(
+                            egui::RichText::new(path.to_string_lossy().to_string())
+                                .font(mono_font(10.0))
+                                .color(pal::TEXT_MUTED),
+                        );
+                    });
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn show_legacy_import_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    card(ui, Some(pal::GOLD), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Eski yedekleri arşive aktar")
+                    .font(bold_font(14.5))
+                    .color(pal::TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Yeniden Tara").clicked() {
+                    app.refresh_archive_state();
+                }
+            });
+        });
+
+        ui.label(
+            egui::RichText::new(
+                "bin\\ klasöründe daha önce elle yedeklediğiniz larp-tr-prev*.exe gibi dosyalar bulunduysa, bunları güvenle sol menüdeki Sürüm Arşivi'ne aktarabilirsiniz.",
+            )
+            .font(body_font(11.5))
+            .color(pal::TEXT_SECONDARY),
+        );
+        ui.add_space(8.0);
+
+        if app.legacy_backups.is_empty() {
+            ui.label(
+                egui::RichText::new("bin\\ klasöründe aktarılacak ek yedek .exe dosyası bulunamadı.")
+                    .font(body_font(12.0))
+                    .color(pal::TEXT_MUTED),
+            );
+            return;
+        }
+
+        ui.horizontal(|ui| {
+            if ui
+                .button(format!(
+                    "Tümünü Arşive Kopyala (Güvenli — {} dosya)",
+                    app.legacy_backups.len()
+                ))
+                .clicked()
+            {
+                app.import_all_legacy_backups(false);
+            }
+            if ui
+                .button("Tümünü Arşive Taşı (bin\\ klasörünü temizle)")
+                .on_hover_text("Dosyaları silmez, sadece larp-archive klasörüne taşır.")
+                .clicked()
+            {
+                app.import_all_legacy_backups(true);
+            }
+        });
+
+        ui.add_space(8.0);
+        let mut copy_one: Option<std::path::PathBuf> = None;
+        let mut move_one: Option<std::path::PathBuf> = None;
+
+        for item in &app.legacy_backups {
+            egui::Frame::NONE
+                .fill(pal::BG_INPUT)
+                .stroke(Stroke::new(1.0, pal::BORDER_SUBTLE))
+                .corner_radius(CornerRadius::same(7))
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(&item.file_name)
+                                .font(mono_font(12.0))
+                                .color(pal::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} • {}",
+                                item.modified,
+                                format_bytes(item.size_bytes)
+                            ))
+                            .font(body_font(11.0))
+                            .color(pal::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Taşı").clicked() {
+                                move_one = Some(item.path.clone());
+                            }
+                            if ui.small_button("Kopyala").clicked() {
+                                copy_one = Some(item.path.clone());
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+        }
+
+        if let Some(p) = copy_one {
+            app.import_single_legacy_backup(&p, false);
+        }
+        if let Some(p) = move_one {
+            app.import_single_legacy_backup(&p, true);
+        }
+    });
+}
+
+fn show_log_viewer_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    card(ui, Some(pal::CYAN), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new("Oyun log görüntüleyici")
+                    .font(bold_font(14.5))
+                    .color(pal::TEXT_PRIMARY),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut app.log_search_filter)
+                    .desired_width(220.0)
+                    .hint_text("Logda ara (ör: error, pipeline, mfg)..."),
+            );
+            if ui.small_button("Diskten Yenile").clicked() {
+                app.reload_disk_log();
+            }
+            if ui.small_button("Dosyayı Aç").clicked() {
+                let f = app.config.paths.resolved_log_file();
+                if f.exists() {
+                    let _ = open::that(f);
+                }
+            }
+        });
+        ui.add_space(6.0);
+
+        let filter = app.log_search_filter.trim().to_ascii_lowercase();
+        let source_lines: Vec<String> = if !app.game_logs.is_empty() {
+            app.game_logs.clone()
+        } else {
+            app.disk_log_buffer.lines().map(ToString::to_string).collect()
+        };
+
+        egui::Frame::NONE
+            .fill(pal::BG_CONSOLE)
+            .stroke(Stroke::new(1.0, pal::BORDER_SUBTLE))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("full_log_scroll")
+                    .max_height(460.0)
+                    .min_scrolled_height(340.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if source_lines.is_empty() {
+                            ui.label(
+                                egui::RichText::new("Log içeriği boş. 'Diskten Yenile' tuşuna basın veya oyunu başlatın.")
+                                    .font(mono_font(11.0))
+                                    .color(pal::TEXT_MUTED),
+                            );
+                        } else {
+                            let mut shown = 0usize;
+                            for line in source_lines.iter().rev().take(1200).collect::<Vec<_>>().into_iter().rev() {
+                                if !filter.is_empty()
+                                    && !line.to_ascii_lowercase().contains(&filter)
+                                {
+                                    continue;
+                                }
+                                shown += 1;
+                                ui.label(
+                                    egui::RichText::new(line)
+                                        .font(mono_font(10.8))
+                                        .color(pal::TEXT_SECONDARY),
+                                );
+                            }
+                            if shown == 0 {
+                                ui.label(
+                                    egui::RichText::new("Filtreyle eşleşen satır yok.")
+                                        .font(mono_font(11.0))
+                                        .color(pal::GOLD),
+                                );
+                            }
+                        }
+                    });
+            });
+    });
+}
+
+fn show_controls_ini_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    card(ui, Some(pal::PINK), |ui| {
+        let ini_path = app.config.paths.resolved_controls_ini();
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!("controls.ini — {}", ini_path.display()))
+                    .font(bold_font(13.0))
+                    .color(pal::TEXT_SECONDARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Kaydet").clicked() {
+                    app.save_controls_ini_file();
+                }
+                if ui.small_button("Yeniden Yükle").clicked() {
+                    app.load_controls_ini_file();
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ScrollArea::vertical()
+            .id_salt("controls_ini_editor_scroll")
+            .max_height(460.0)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut app.controls_ini_buffer)
+                        .font(mono_font(11.5))
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(26),
+                );
+            });
+    });
+}

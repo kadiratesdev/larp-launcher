@@ -1,0 +1,1228 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConsoleMode {
+    SeriesS,
+    SeriesX,
+}
+
+impl ConsoleMode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ConsoleMode::SeriesS => "Xbox Series S (Düşük VRAM / Önerilen)",
+            ConsoleMode::SeriesX => "Xbox Series X (Yüksek Kalite / 16GB+ VRAM)",
+        }
+    }
+
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            ConsoleMode::SeriesS => "SERIES S",
+            ConsoleMode::SeriesX => "SERIES X",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuildProfile {
+    Release,
+    Diag,
+    Tracy,
+}
+
+impl BuildProfile {
+    pub fn label(&self) -> &'static str {
+        match self {
+            BuildProfile::Release => "Release (Standart / En Hızlı)",
+            BuildProfile::Diag => "Diagnostics (Hata Ayıklama + Release Hızı)",
+            BuildProfile::Tracy => "Tracy Profiler",
+        }
+    }
+
+    pub fn cargo_target_subdir(&self) -> &'static str {
+        match self {
+            BuildProfile::Release => "release",
+            BuildProfile::Diag => "diag",
+            BuildProfile::Tracy => "tracy",
+        }
+    }
+
+    pub fn short_name(&self) -> &'static str {
+        match self {
+            BuildProfile::Release => "release",
+            BuildProfile::Diag => "diag",
+            BuildProfile::Tracy => "tracy",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolchainMode {
+    Auto,
+    Stable,
+    Custom(String),
+}
+
+impl ToolchainMode {
+    pub fn label(&self) -> String {
+        match self {
+            ToolchainMode::Auto => "Otomatik (Repo rust-toolchain.toml)".to_string(),
+            ToolchainMode::Stable => "stable (RUSTUP_TOOLCHAIN=stable)".to_string(),
+            ToolchainMode::Custom(name) => format!("Özel: {name}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomEnvVar {
+    pub key: String,
+    pub value: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PathConfig {
+    pub larp_dir: String,
+    pub game_dir: String,
+    pub source_dir: String,
+    pub archive_dir: String,
+    pub active_exe_name: String,
+    pub cache_dir: String,
+    pub pipeline_cache_dir: String,
+    pub data_dir: String,
+    pub dlss_dir: String,
+    pub fsr_dir: String,
+    pub streamline_dir: String,
+    pub shader_replace_dir: String,
+    pub controls_ini: String,
+    pub log_file_name: String,
+}
+
+impl Default for PathConfig {
+    fn default() -> Self {
+        let local_app_data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+        let default_larp = {
+            let cnf = local_app_data.join("CNF-Larp");
+            let larp = local_app_data.join("Larp");
+            if cnf.exists() {
+                cnf
+            } else if larp.exists() {
+                larp
+            } else {
+                cnf
+            }
+        };
+
+        let active_exe_name = if default_larp.join("bin").join("larp-tr.exe").exists() {
+            "larp-tr.exe".to_string()
+        } else {
+            "larp.exe".to_string()
+        };
+
+        let game_dir = read_game_dir_txt(&default_larp).unwrap_or_default();
+        let source_dir = local_app_data.join("Larp-Launcher").join("repo");
+
+        Self {
+            larp_dir: default_larp.to_string_lossy().to_string(),
+            game_dir,
+            source_dir: source_dir.to_string_lossy().to_string(),
+            archive_dir: String::new(),
+            active_exe_name,
+            cache_dir: String::new(),
+            pipeline_cache_dir: String::new(),
+            data_dir: String::new(),
+            dlss_dir: String::new(),
+            fsr_dir: String::new(),
+            streamline_dir: String::new(),
+            shader_replace_dir: String::new(),
+            controls_ini: String::new(),
+            log_file_name: "play-mfg.log".to_string(),
+        }
+    }
+}
+
+impl PathConfig {
+    pub fn larp_path(&self) -> PathBuf {
+        PathBuf::from(self.larp_dir.trim())
+    }
+
+    pub fn bin_dir(&self) -> PathBuf {
+        self.larp_path().join("bin")
+    }
+
+    pub fn active_exe_path(&self) -> PathBuf {
+        let name = self.active_exe_name.trim();
+        let name = if name.is_empty() { "larp.exe" } else { name };
+        self.bin_dir().join(name)
+    }
+
+    pub fn game_exe_path(&self) -> PathBuf {
+        PathBuf::from(self.game_dir.trim()).join("game_scarlett_master.exe")
+    }
+
+    pub fn source_path(&self) -> PathBuf {
+        PathBuf::from(self.source_dir.trim())
+    }
+
+    pub fn resolved_archive_dir(&self) -> PathBuf {
+        if self.archive_dir.trim().is_empty() {
+            self.bin_dir().join("larp-archive")
+        } else {
+            PathBuf::from(self.archive_dir.trim())
+        }
+    }
+
+    pub fn resolved_cache_dir(&self) -> PathBuf {
+        if self.cache_dir.trim().is_empty() {
+            self.larp_path().join("cache")
+        } else {
+            PathBuf::from(self.cache_dir.trim())
+        }
+    }
+
+    pub fn resolved_data_dir(&self) -> PathBuf {
+        if self.data_dir.trim().is_empty() {
+            self.larp_path().join("data")
+        } else {
+            PathBuf::from(self.data_dir.trim())
+        }
+    }
+
+    pub fn resolved_dlss_dir(&self) -> PathBuf {
+        if self.dlss_dir.trim().is_empty() {
+            self.bin_dir().join("dlss")
+        } else {
+            PathBuf::from(self.dlss_dir.trim())
+        }
+    }
+
+    pub fn resolved_fsr_dir(&self) -> PathBuf {
+        if self.fsr_dir.trim().is_empty() {
+            self.bin_dir().join("fsr")
+        } else {
+            PathBuf::from(self.fsr_dir.trim())
+        }
+    }
+
+    pub fn resolved_streamline_dir(&self) -> PathBuf {
+        if self.streamline_dir.trim().is_empty() {
+            self.bin_dir().join("streamline")
+        } else {
+            PathBuf::from(self.streamline_dir.trim())
+        }
+    }
+
+    pub fn resolved_shader_replace_dir(&self) -> PathBuf {
+        if self.shader_replace_dir.trim().is_empty() {
+            self.bin_dir().join("shader-replace")
+        } else {
+            PathBuf::from(self.shader_replace_dir.trim())
+        }
+    }
+
+    pub fn logs_dir(&self) -> PathBuf {
+        self.larp_path().join("logs")
+    }
+
+    pub fn resolved_log_file(&self) -> PathBuf {
+        let name = self.log_file_name.trim();
+        let name = if name.is_empty() { "play-mfg.log" } else { name };
+        self.logs_dir().join(name)
+    }
+
+    pub fn resolved_controls_ini(&self) -> PathBuf {
+        if self.controls_ini.trim().is_empty() {
+            self.larp_path().join("controls.ini")
+        } else {
+            PathBuf::from(self.controls_ini.trim())
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BuildConfig {
+    pub repo_url: String,
+    pub repo_slug: String,
+    pub branch: String,
+    pub pr_number: String,
+    pub profile: BuildProfile,
+    pub feature_diagnostics: bool,
+    pub feature_aftermath: bool,
+    pub toolchain: ToolchainMode,
+    pub custom_toolchain_input: String,
+    pub dxc_path: String,
+    pub dxc_jobs: String,
+    pub run_tests_before_build: bool,
+    pub sync_shader_replace: bool,
+    pub auto_check_updates: bool,
+    pub auto_check_interval_mins: u32,
+}
+
+impl Default for BuildConfig {
+    fn default() -> Self {
+        Self {
+            repo_url: "https://github.com/gamingwithhomie/larp.git".to_string(),
+            repo_slug: "gamingwithhomie/larp".to_string(),
+            branch: "main".to_string(),
+            pr_number: String::new(),
+            profile: BuildProfile::Release,
+            feature_diagnostics: false,
+            feature_aftermath: false,
+            toolchain: ToolchainMode::Auto,
+            custom_toolchain_input: "1.98.1".to_string(),
+            dxc_path: String::new(),
+            dxc_jobs: String::new(),
+            run_tests_before_build: false,
+            sync_shader_replace: true,
+            auto_check_updates: true,
+            auto_check_interval_mins: 15,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaunchConfig {
+    // Console & core CLI
+    pub console_mode: ConsoleMode,
+    pub skip_intro_arg: bool,
+    pub frame_rate: String,
+    pub stream_budget: String,
+    pub language: String,
+    pub extra_game_args: String,
+
+    // Host, mods & frame generation / MFG
+    pub host_name: String,
+    pub mfg_unlocker: bool,
+    pub mfg_unlocker_dll: String,
+    pub fg_backend: String,
+    pub frame_generator: String,
+    pub frame_generation: String,
+    pub fg_hudless: bool,
+    pub fg_pace_made: bool,
+    pub no_mods: bool,
+    pub trainer: bool,
+
+    // Display, upscaling & HDR
+    pub resolution: String,
+    pub display_mode: String,
+    pub upscaler: String,
+    pub upscaler_scale: String,
+    pub reflex: String,
+    pub texture_detail: String,
+    pub hdr: bool,
+    pub hdr_max_nits: String,
+    pub hdr_paper_white: String,
+    pub exposure: String,
+    pub perf_overlay: bool,
+    pub skip_intro_env: bool,
+    pub skip_bink: String,
+    pub dark_title: String,
+    pub stretch: bool,
+    pub keep_game_taa: bool,
+
+    // Audio, memory, pipeline & stability
+    pub d3d12_dred: bool,
+    pub opt_release_held_zero: bool,
+    pub sound_threads: bool,
+    pub audio_lock: bool,
+    pub audio_noalloc: bool,
+    pub denormals: String,
+    pub placed_normal: bool,
+    pub ownerless_views: String,
+    pub keep_drawn_pipelines: bool,
+    pub keep_graphics_pipelines: bool,
+    pub preload_threads: String,
+    pub pipeline_wait_ms: String,
+    pub nvidia_shadow_replace: String,
+    pub texture_at_cache: bool,
+    pub cvv: bool,
+    pub disable_agility: bool,
+    pub no_advisor: bool,
+    pub stacks_at_kill: bool,
+    pub disable_watchdog: bool,
+    pub dlss_log: bool,
+    pub dstorage_workers: String,
+    pub dstorage_staging_mb: String,
+    pub kept_mips_mb: String,
+    pub host_ram_floor_mb: String,
+    pub log_filter: String,
+
+    // Controls & input
+    pub controls_mode: String,
+    pub mouse_camera: String,
+    pub keyboard_driving: bool,
+    pub walk_key: String,
+    pub walk_scale: String,
+    pub lmb_melee: bool,
+    pub ads_sens: String,
+    pub prompts: String,
+    pub ds_triggers: String,
+    pub ds_lightbar: String,
+    pub flight_mouse: bool,
+    pub map_mouse: bool,
+
+    // Arbitrary user-defined LARP_* variables
+    pub custom_env: Vec<CustomEnvVar>,
+}
+
+impl Default for LaunchConfig {
+    /// Pre-populated with battle-tested CNF-Larp MFG + TR Patch defaults from launch-mfg.ps1.
+    fn default() -> Self {
+        Self {
+            console_mode: ConsoleMode::SeriesS,
+            skip_intro_arg: true,
+            frame_rate: "60".to_string(),
+            stream_budget: "default".to_string(),
+            language: "auto".to_string(),
+            extra_game_args: String::new(),
+
+            host_name: "victory.exe".to_string(),
+            mfg_unlocker: true,
+            mfg_unlocker_dll: String::new(),
+            fg_backend: "streamline".to_string(),
+            frame_generator: "auto".to_string(),
+            frame_generation: "auto".to_string(),
+            fg_hudless: true,
+            fg_pace_made: true,
+            no_mods: false,
+            trainer: false,
+
+            resolution: "auto".to_string(),
+            display_mode: "auto".to_string(),
+            upscaler: "auto".to_string(),
+            upscaler_scale: String::new(),
+            reflex: "auto".to_string(),
+            texture_detail: "auto".to_string(),
+            hdr: false,
+            hdr_max_nits: String::new(),
+            hdr_paper_white: String::new(),
+            exposure: String::new(),
+            perf_overlay: false,
+            skip_intro_env: false,
+            skip_bink: "0".to_string(),
+            dark_title: "auto".to_string(),
+            stretch: false,
+            keep_game_taa: false,
+
+            d3d12_dred: true,
+            opt_release_held_zero: true,
+            sound_threads: true,
+            audio_lock: true,
+            audio_noalloc: true,
+            denormals: "flush".to_string(),
+            placed_normal: true,
+            ownerless_views: "1048576".to_string(),
+            keep_drawn_pipelines: true,
+            keep_graphics_pipelines: false,
+            preload_threads: "auto".to_string(),
+            pipeline_wait_ms: String::new(),
+            nvidia_shadow_replace: "auto".to_string(),
+            texture_at_cache: false,
+            cvv: false,
+            disable_agility: false,
+            no_advisor: false,
+            stacks_at_kill: false,
+            disable_watchdog: false,
+            dlss_log: false,
+            dstorage_workers: String::new(),
+            dstorage_staging_mb: String::new(),
+            kept_mips_mb: String::new(),
+            host_ram_floor_mb: String::new(),
+            log_filter: String::new(),
+
+            controls_mode: "mnk".to_string(),
+            mouse_camera: "direct".to_string(),
+            keyboard_driving: true,
+            walk_key: "G".to_string(),
+            walk_scale: "0.4".to_string(),
+            lmb_melee: true,
+            ads_sens: "0.6".to_string(),
+            prompts: "auto".to_string(),
+            ds_triggers: "auto".to_string(),
+            ds_lightbar: String::new(),
+            flight_mouse: false,
+            map_mouse: true,
+
+            custom_env: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NamedProfile {
+    pub name: String,
+    pub launch: LaunchConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LauncherConfig {
+    pub paths: PathConfig,
+    pub build: BuildConfig,
+    pub launch: LaunchConfig,
+    pub active_profile_name: String,
+    pub profiles: Vec<NamedProfile>,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        let mut paths = PathConfig::default();
+        let mut launch = LaunchConfig::default();
+
+        // Try reading options.ini & launch-mfg.ps1 from detected larp_dir on first start
+        let larp_path = paths.larp_path();
+        if let Some((fr, sb)) = read_options_ini(&larp_path) {
+            if !fr.is_empty() {
+                launch.frame_rate = fr;
+            }
+            if !sb.is_empty() {
+                launch.stream_budget = sb;
+            }
+        }
+        let ps1 = larp_path.join("bin").join("launch-mfg.ps1");
+        if ps1.is_file() {
+            let _ = import_from_ps1_script(&ps1, &mut launch, &mut paths);
+        }
+
+        let mut series_x = launch.clone();
+        series_x.console_mode = ConsoleMode::SeriesX;
+
+        let profiles = vec![
+            NamedProfile {
+                name: "CNF-Larp MFG (Series S + TR)".to_string(),
+                launch: launch.clone(),
+            },
+            NamedProfile {
+                name: "Series X Yüksek Kalite".to_string(),
+                launch: series_x,
+            },
+        ];
+
+        Self {
+            paths,
+            build: BuildConfig::default(),
+            launch,
+            active_profile_name: "CNF-Larp MFG (Series S + TR)".to_string(),
+            profiles,
+        }
+    }
+}
+
+impl LauncherConfig {
+    pub fn config_file_path() -> PathBuf {
+        let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+        base.join("Larp-Launcher").join("config.json")
+    }
+
+    pub fn load_or_create() -> Self {
+        let path = Self::config_file_path();
+        if path.is_file() {
+            if let Ok(raw) = fs::read_to_string(&path) {
+                if let Ok(cfg) = serde_json::from_str::<LauncherConfig>(&raw) {
+                    return cfg;
+                }
+            }
+        }
+        let cfg = Self::default();
+        let _ = cfg.save();
+        cfg
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::config_file_path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Ayar klasörü oluşturulamadı: {e}"))?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("Ayarlar serileştirilemedi: {e}"))?;
+        fs::write(&path, json).map_err(|e| format!("Ayarlar kaydedilemedi: {e}"))
+    }
+
+    /// Build exact CLI arguments to pass to `<active_exe_name>` directly (no .cmd or .ps1 needed).
+    pub fn build_cli_args(&self, preload_only: bool) -> Vec<String> {
+        let mut args = vec![
+            "run".to_string(),
+            self.paths.game_exe_path().to_string_lossy().to_string(),
+            "--execute".to_string(),
+        ];
+
+        if self.launch.console_mode == ConsoleMode::SeriesS {
+            args.push("--console".to_string());
+            args.push("series-s".to_string());
+        }
+
+        let budget = self.launch.stream_budget.trim();
+        if !budget.is_empty() && !budget.eq_ignore_ascii_case("default") {
+            args.push("--stream-budget".to_string());
+            args.push(budget.to_string());
+        }
+
+        let lang = self.launch.language.trim();
+        if !lang.is_empty() && !lang.eq_ignore_ascii_case("auto") {
+            args.push("--lang".to_string());
+            args.push(lang.to_string());
+        }
+
+        let mut trailing: Vec<String> = Vec::new();
+        if self.launch.skip_intro_arg && !preload_only {
+            trailing.push("-skipToIIS".to_string());
+        }
+        for tok in self.launch.extra_game_args.split_whitespace() {
+            trailing.push(tok.to_string());
+        }
+        if !trailing.is_empty() {
+            args.push("--".to_string());
+            args.extend(trailing);
+        }
+
+        args
+    }
+
+    /// Build complete, isolated `LARP_*` environment map matching `launch-mfg.ps1` + UI parameters.
+    pub fn build_env_map(&self, preload_only: bool) -> BTreeMap<String, String> {
+        let mut env = BTreeMap::new();
+        let l = &self.launch;
+        let p = &self.paths;
+
+        // Core runtime directories
+        env.insert(
+            "LARP_CACHE_DIR".to_string(),
+            p.resolved_cache_dir().to_string_lossy().to_string(),
+        );
+        env.insert(
+            "LARP_DATA_DIR".to_string(),
+            p.resolved_data_dir().to_string_lossy().to_string(),
+        );
+        if !p.pipeline_cache_dir.trim().is_empty() {
+            env.insert(
+                "LARP_PIPELINE_CACHE_DIR".to_string(),
+                p.pipeline_cache_dir.trim().to_string(),
+            );
+        }
+        env.insert(
+            "LARP_DLSS_PATH".to_string(),
+            p.resolved_dlss_dir().to_string_lossy().to_string(),
+        );
+        env.insert(
+            "LARP_FSR_PATH".to_string(),
+            p.resolved_fsr_dir().to_string_lossy().to_string(),
+        );
+        if !p.shader_replace_dir.trim().is_empty() {
+            env.insert(
+                "LARP_SHADER_REPLACE".to_string(),
+                p.shader_replace_dir.trim().to_string(),
+            );
+        }
+        if !p.controls_ini.trim().is_empty() {
+            env.insert(
+                "LARP_CONTROLS_INI".to_string(),
+                p.controls_ini.trim().to_string(),
+            );
+        }
+
+        // Frame rate & language
+        if !l.frame_rate.trim().is_empty() && !l.frame_rate.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_FRAME_RATE".to_string(), l.frame_rate.trim().to_string());
+        }
+        if !l.language.trim().is_empty() && !l.language.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_LANGUAGE".to_string(), l.language.trim().to_string());
+        }
+
+        // Host, Mods, MFG & Streamline
+        if !l.host_name.trim().is_empty() {
+            env.insert("LARP_HOST_NAME".to_string(), l.host_name.trim().to_string());
+        }
+        if l.mfg_unlocker {
+            env.insert("LARP_MFG_UNLOCKER".to_string(), "1".to_string());
+        }
+        if !l.mfg_unlocker_dll.trim().is_empty() {
+            env.insert(
+                "LARP_MFG_UNLOCKER_DLL".to_string(),
+                l.mfg_unlocker_dll.trim().to_string(),
+            );
+        }
+        if !l.fg_backend.trim().is_empty() && !l.fg_backend.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_FG_BACKEND".to_string(), l.fg_backend.trim().to_string());
+            if l.fg_backend.eq_ignore_ascii_case("streamline") {
+                env.insert(
+                    "LARP_STREAMLINE_DIR".to_string(),
+                    p.resolved_streamline_dir().to_string_lossy().to_string(),
+                );
+            }
+        } else if !p.streamline_dir.trim().is_empty() {
+            env.insert(
+                "LARP_STREAMLINE_DIR".to_string(),
+                p.streamline_dir.trim().to_string(),
+            );
+        }
+        if !l.frame_generator.trim().is_empty() && !l.frame_generator.eq_ignore_ascii_case("auto") {
+            env.insert(
+                "LARP_FRAME_GENERATOR".to_string(),
+                l.frame_generator.trim().to_string(),
+            );
+        }
+        if !l.frame_generation.trim().is_empty() && !l.frame_generation.eq_ignore_ascii_case("auto") {
+            env.insert(
+                "LARP_FRAME_GENERATION".to_string(),
+                l.frame_generation.trim().to_string(),
+            );
+        }
+        if !l.fg_hudless {
+            env.insert("LARP_FG_HUDLESS".to_string(), "0".to_string());
+        }
+        if !l.fg_pace_made {
+            env.insert("LARP_FG_PACE_MADE".to_string(), "0".to_string());
+        }
+        if l.no_mods {
+            env.insert("LARP_NO_MODS".to_string(), "1".to_string());
+        }
+        if l.trainer {
+            env.insert("LARP_TRAINER".to_string(), "1".to_string());
+        }
+
+        // Display, Upscaler, HDR
+        if !l.resolution.trim().is_empty() && !l.resolution.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_RESOLUTION".to_string(), l.resolution.trim().to_string());
+        }
+        if !l.display_mode.trim().is_empty() && !l.display_mode.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_DISPLAY_MODE".to_string(), l.display_mode.trim().to_string());
+        }
+        if !l.upscaler.trim().is_empty() && !l.upscaler.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_UPSCALER".to_string(), l.upscaler.trim().to_string());
+        }
+        if !l.upscaler_scale.trim().is_empty() {
+            env.insert(
+                "LARP_UPSCALER_SCALE".to_string(),
+                l.upscaler_scale.trim().to_string(),
+            );
+        }
+        if !l.reflex.trim().is_empty() && !l.reflex.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_REFLEX".to_string(), l.reflex.trim().to_string());
+        }
+        if !l.texture_detail.trim().is_empty() && !l.texture_detail.eq_ignore_ascii_case("auto") {
+            env.insert(
+                "LARP_TEXTURE_DETAIL".to_string(),
+                l.texture_detail.trim().to_string(),
+            );
+        }
+        if l.hdr {
+            env.insert("LARP_HDR".to_string(), "1".to_string());
+            if !l.hdr_max_nits.trim().is_empty() {
+                env.insert("LARP_HDR_MAX_NITS".to_string(), l.hdr_max_nits.trim().to_string());
+            }
+            if !l.hdr_paper_white.trim().is_empty() {
+                env.insert(
+                    "LARP_HDR_PAPER_WHITE".to_string(),
+                    l.hdr_paper_white.trim().to_string(),
+                );
+            }
+        }
+        if !l.exposure.trim().is_empty() {
+            env.insert("LARP_EXPOSURE".to_string(), l.exposure.trim().to_string());
+        }
+        if l.perf_overlay {
+            env.insert("LARP_PERF_OVERLAY".to_string(), "1".to_string());
+        }
+        if l.skip_intro_env {
+            env.insert("LARP_SKIP_INTRO".to_string(), "1".to_string());
+        }
+        if l.skip_bink != "0" && !l.skip_bink.trim().is_empty() {
+            env.insert("LARP_SKIP_BINK".to_string(), l.skip_bink.trim().to_string());
+        }
+        if !l.dark_title.trim().is_empty() && !l.dark_title.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_DARK_TITLE".to_string(), l.dark_title.trim().to_string());
+        }
+        if l.stretch {
+            env.insert("LARP_STRETCH".to_string(), "1".to_string());
+        }
+        if l.keep_game_taa {
+            env.insert("LARP_KEEP_GAME_TAA".to_string(), "1".to_string());
+        }
+
+        // Audio, memory, pipeline & stability
+        if l.d3d12_dred {
+            env.insert("LARP_D3D12_DRED".to_string(), "1".to_string());
+        }
+        if l.opt_release_held_zero {
+            env.insert("LARP_OPT_RELEASE_HELD".to_string(), "0".to_string());
+        }
+        if l.sound_threads {
+            env.insert("LARP_SOUND_THREADS".to_string(), "1".to_string());
+        }
+        if l.audio_lock {
+            env.insert("LARP_AUDIO_LOCK".to_string(), "1".to_string());
+        }
+        if l.audio_noalloc {
+            env.insert("LARP_AUDIO_NOALLOC".to_string(), "1".to_string());
+        }
+        if !l.denormals.trim().is_empty() && !l.denormals.eq_ignore_ascii_case("off") {
+            env.insert("LARP_DENORMALS".to_string(), l.denormals.trim().to_string());
+        }
+        if l.placed_normal {
+            env.insert("LARP_PLACED_NORMAL".to_string(), "1".to_string());
+        }
+        if !l.ownerless_views.trim().is_empty() {
+            env.insert(
+                "LARP_OWNERLESS_VIEWS".to_string(),
+                l.ownerless_views.trim().to_string(),
+            );
+        }
+        if !l.keep_drawn_pipelines {
+            env.insert("LARP_KEEP_DRAWN_PIPELINES".to_string(), "0".to_string());
+        }
+        if l.keep_graphics_pipelines {
+            env.insert("LARP_KEEP_GRAPHICS_PIPELINES".to_string(), "1".to_string());
+        }
+        if preload_only {
+            env.insert("LARP_PRELOAD".to_string(), "1".to_string());
+        }
+        if !l.preload_threads.trim().is_empty() && !l.preload_threads.eq_ignore_ascii_case("auto") {
+            env.insert(
+                "LARP_PRELOAD_THREADS".to_string(),
+                l.preload_threads.trim().to_string(),
+            );
+        }
+        if !l.pipeline_wait_ms.trim().is_empty() {
+            env.insert(
+                "LARP_PIPELINE_WAIT_MS".to_string(),
+                l.pipeline_wait_ms.trim().to_string(),
+            );
+        }
+        if !l.nvidia_shadow_replace.trim().is_empty()
+            && !l.nvidia_shadow_replace.eq_ignore_ascii_case("auto")
+        {
+            env.insert(
+                "LARP_NVIDIA_SHADOW_REPLACE".to_string(),
+                l.nvidia_shadow_replace.trim().to_string(),
+            );
+        }
+        if l.texture_at_cache {
+            env.insert("LARP_TEXTURE_AT_CACHE".to_string(), "1".to_string());
+        }
+        if l.cvv {
+            env.insert("LARP_CVV".to_string(), "1".to_string());
+        }
+        if l.disable_agility {
+            env.insert("LARP_AGILITY".to_string(), "0".to_string());
+        }
+        if l.no_advisor {
+            env.insert("LARP_NO_ADVISOR".to_string(), "1".to_string());
+        }
+        if l.stacks_at_kill {
+            env.insert("LARP_STACKS_AT_KILL".to_string(), "1".to_string());
+        }
+        if l.disable_watchdog {
+            env.insert("LARP_TITLE_WATCHDOG".to_string(), "0".to_string());
+        }
+        if l.dlss_log {
+            env.insert("LARP_DLSS_LOG".to_string(), "1".to_string());
+        }
+        if !l.dstorage_workers.trim().is_empty() {
+            env.insert(
+                "LARP_DSTORAGE_WORKERS".to_string(),
+                l.dstorage_workers.trim().to_string(),
+            );
+        }
+        if !l.dstorage_staging_mb.trim().is_empty() {
+            env.insert(
+                "LARP_DSTORAGE_STAGING_MB".to_string(),
+                l.dstorage_staging_mb.trim().to_string(),
+            );
+        }
+        if !l.kept_mips_mb.trim().is_empty() {
+            env.insert("LARP_KEPT_MIPS_MB".to_string(), l.kept_mips_mb.trim().to_string());
+        }
+        if !l.host_ram_floor_mb.trim().is_empty() {
+            env.insert(
+                "LARP_HOST_RAM_FLOOR_MB".to_string(),
+                l.host_ram_floor_mb.trim().to_string(),
+            );
+        }
+        if !l.log_filter.trim().is_empty() {
+            env.insert("LARP_LOG".to_string(), l.log_filter.trim().to_string());
+        }
+
+        // Controls & Input
+        if !l.controls_mode.trim().is_empty() && !l.controls_mode.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_CONTROLS".to_string(), l.controls_mode.trim().to_string());
+        }
+        if !l.mouse_camera.trim().is_empty() && !l.mouse_camera.eq_ignore_ascii_case("auto") {
+            env.insert(
+                "LARP_MOUSE_CAMERA".to_string(),
+                l.mouse_camera.trim().to_string(),
+            );
+        }
+        if l.keyboard_driving {
+            env.insert("LARP_KEYBOARD_DRIVING".to_string(), "1".to_string());
+        }
+        if !l.walk_key.trim().is_empty() {
+            env.insert("LARP_WALK_KEY".to_string(), l.walk_key.trim().to_string());
+        }
+        if !l.walk_scale.trim().is_empty() {
+            env.insert("LARP_WALK_SCALE".to_string(), l.walk_scale.trim().to_string());
+        }
+        if l.lmb_melee {
+            env.insert("LARP_LMB_MELEE".to_string(), "1".to_string());
+        }
+        if !l.ads_sens.trim().is_empty() {
+            env.insert("LARP_ADS_SENS".to_string(), l.ads_sens.trim().to_string());
+        }
+        if !l.prompts.trim().is_empty() && !l.prompts.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_PROMPTS".to_string(), l.prompts.trim().to_string());
+        }
+        if !l.ds_triggers.trim().is_empty() && !l.ds_triggers.eq_ignore_ascii_case("auto") {
+            env.insert("LARP_DS_TRIGGERS".to_string(), l.ds_triggers.trim().to_string());
+        }
+        if !l.ds_lightbar.trim().is_empty() {
+            env.insert("LARP_DS_LIGHTBAR".to_string(), l.ds_lightbar.trim().to_string());
+        }
+        if l.flight_mouse {
+            env.insert("LARP_FLIGHT_MOUSE".to_string(), "1".to_string());
+        }
+        if !l.map_mouse {
+            env.insert("LARP_MAP_MOUSE".to_string(), "0".to_string());
+        }
+
+        // Custom overrides last so user always wins
+        for item in &l.custom_env {
+            let k = item.key.trim();
+            if item.enabled && !k.is_empty() {
+                env.insert(k.to_string(), item.value.trim().to_string());
+            }
+        }
+
+        env
+    }
+
+    pub fn format_launch_preview(&self, preload_only: bool) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("# Çalışma Dizini: {}\n", self.paths.larp_dir));
+        out.push_str(&format!(
+            "# Log Dosyası:    {}\n\n",
+            self.paths.resolved_log_file().display()
+        ));
+        for (k, v) in self.build_env_map(preload_only) {
+            out.push_str(&format!("$env:{k} = '{v}'\n"));
+        }
+        out.push('\n');
+        let exe = self.paths.active_exe_path();
+        let args = self.build_cli_args(preload_only);
+        let formatted_args: Vec<String> = args
+            .iter()
+            .map(|a| {
+                if a.contains(' ') {
+                    format!("\"{a}\"")
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        out.push_str(&format!(
+            "& \"{}\" {}",
+            exe.display(),
+            formatted_args.join(" ")
+        ));
+        out
+    }
+
+    /// Sync game-dir.txt and options.ini inside larp_dir for compatibility with stock scripts.
+    pub fn sync_compat_files(&self) -> Result<(), String> {
+        let larp_dir = self.paths.larp_path();
+        if !larp_dir.exists() {
+            return Err(format!("Larp klasörü bulunamadı: {}", larp_dir.display()));
+        }
+        if !self.paths.game_dir.trim().is_empty() {
+            fs::write(larp_dir.join("game-dir.txt"), self.paths.game_dir.trim())
+                .map_err(|e| format!("game-dir.txt yazılamadı: {e}"))?;
+        }
+        let fr = match self.launch.frame_rate.trim() {
+            "30" | "40" | "60" => self.launch.frame_rate.trim(),
+            _ => "60",
+        };
+        let sb = if self.launch.stream_budget.trim().is_empty() {
+            "default"
+        } else {
+            self.launch.stream_budget.trim()
+        };
+        let ini = format!(
+            "; Larp-Launcher tarafından senkronize edildi\nframe_rate = {fr}\nstream_budget = {sb}\n"
+        );
+        fs::write(larp_dir.join("options.ini"), ini)
+            .map_err(|e| format!("options.ini yazılamadı: {e}"))?;
+        Ok(())
+    }
+}
+
+pub fn read_game_dir_txt(larp_dir: &Path) -> Option<String> {
+    let raw = fs::read_to_string(larp_dir.join("game-dir.txt")).ok()?;
+    let line = raw.lines().next()?.trim();
+    if line.is_empty() {
+        None
+    } else {
+        Some(line.to_string())
+    }
+}
+
+pub fn read_options_ini(larp_dir: &Path) -> Option<(String, String)> {
+    let raw = fs::read_to_string(larp_dir.join("options.ini")).ok()?;
+    let mut frame_rate = String::new();
+    let mut stream_budget = String::new();
+    for line in raw.lines() {
+        let clean = line.split([';', '#']).next().unwrap_or("").trim();
+        if clean.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = clean.split_once('=') {
+            let k = k.trim().to_ascii_lowercase();
+            let v = v.trim().to_string();
+            if k == "frame_rate" {
+                frame_rate = v;
+            } else if k == "stream_budget" {
+                stream_budget = v;
+            }
+        }
+    }
+    Some((frame_rate, stream_budget))
+}
+
+/// Parse a PowerShell launch script (`launch-mfg.ps1`) or `.cmd` file and import its `LARP_*` vars & exe name!
+pub fn import_from_ps1_script(
+    script_path: &Path,
+    launch: &mut LaunchConfig,
+    paths: &mut PathConfig,
+) -> Result<usize, String> {
+    let raw = fs::read_to_string(script_path)
+        .map_err(|e| format!("Script okunamadı ({}): {e}", script_path.display()))?;
+    let mut imported = 0usize;
+
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("rem ") || line.starts_with("REM ") {
+            continue;
+        }
+
+        // Detect PowerShell $env:LARP_FOO = 'bar' or "bar"
+        if let Some(rest) = line.strip_prefix("$env:") {
+            if let Some((k, v_raw)) = rest.split_once('=') {
+                let key = k.trim().to_string();
+                let val_trimmed = v_raw.trim();
+                // Skip dynamic Join-Path / $opt expressions (already handled via PathConfig)
+                if val_trimmed.starts_with("Join-Path") || val_trimmed.starts_with('$') {
+                    continue;
+                }
+                let val = val_trimmed
+                    .trim_matches(|c| c == '\'' || c == '"')
+                    .to_string();
+                apply_imported_env_var(&key, &val, launch);
+                imported += 1;
+            }
+        }
+        // Detect CMD `set LARP_FOO=bar`
+        else if let Some(rest) = line.strip_prefix("set ").or_else(|| line.strip_prefix("SET ")) {
+            if let Some((k, v)) = rest.split_once('=') {
+                let key = k.trim().to_string();
+                let val = v.trim().trim_matches('"').to_string();
+                if key.starts_with("LARP_") {
+                    apply_imported_env_var(&key, &val, launch);
+                    imported += 1;
+                }
+            }
+        }
+        // Detect `-SeriesS` flag in .cmd
+        if line.contains("-SeriesS") {
+            launch.console_mode = ConsoleMode::SeriesS;
+        }
+        // Detect active exe name like `(Join-Path $bin 'larp-tr.exe')`
+        if line.contains("Start-Process") && line.contains("$bin") {
+            if let Some(start) = line.find('\'') {
+                let tail = &line[start + 1..];
+                if let Some(end) = tail.find('\'') {
+                    let candidate = &tail[..end];
+                    if candidate.ends_with(".exe") {
+                        paths.active_exe_name = candidate.to_string();
+                    }
+                }
+            }
+        }
+        // Detect log filename like `Join-Path $logs 'play-mfg.log'`
+        if line.contains("$logs") && line.contains(".log") {
+            if let Some(start) = line.find('\'') {
+                let tail = &line[start + 1..];
+                if let Some(end) = tail.find('\'') {
+                    let candidate = &tail[..end];
+                    if candidate.ends_with(".log") {
+                        paths.log_file_name = candidate.to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(imported)
+}
+
+fn is_truthy(val: &str) -> bool {
+    matches!(
+        val.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "on" | "yes"
+    )
+}
+
+fn apply_imported_env_var(key: &str, val: &str, launch: &mut LaunchConfig) {
+    match key {
+        "LARP_HOST_NAME" => launch.host_name = val.to_string(),
+        "LARP_MFG_UNLOCKER" => launch.mfg_unlocker = is_truthy(val),
+        "LARP_MFG_UNLOCKER_DLL" => launch.mfg_unlocker_dll = val.to_string(),
+        "LARP_FG_BACKEND" => launch.fg_backend = val.to_string(),
+        "LARP_FRAME_GENERATOR" => launch.frame_generator = val.to_string(),
+        "LARP_FRAME_GENERATION" => launch.frame_generation = val.to_string(),
+        "LARP_FG_HUDLESS" => launch.fg_hudless = is_truthy(val),
+        "LARP_FG_PACE_MADE" => launch.fg_pace_made = is_truthy(val),
+        "LARP_NO_MODS" => launch.no_mods = is_truthy(val),
+        "LARP_TRAINER" => launch.trainer = is_truthy(val),
+        "LARP_RESOLUTION" => launch.resolution = val.to_string(),
+        "LARP_DISPLAY_MODE" => launch.display_mode = val.to_string(),
+        "LARP_FRAME_RATE" => launch.frame_rate = val.to_string(),
+        "LARP_UPSCALER" => launch.upscaler = val.to_string(),
+        "LARP_UPSCALER_SCALE" => launch.upscaler_scale = val.to_string(),
+        "LARP_REFLEX" => launch.reflex = val.to_string(),
+        "LARP_TEXTURE_DETAIL" => launch.texture_detail = val.to_string(),
+        "LARP_HDR" => launch.hdr = is_truthy(val),
+        "LARP_HDR_MAX_NITS" => launch.hdr_max_nits = val.to_string(),
+        "LARP_HDR_PAPER_WHITE" => launch.hdr_paper_white = val.to_string(),
+        "LARP_EXPOSURE" => launch.exposure = val.to_string(),
+        "LARP_PERF_OVERLAY" => launch.perf_overlay = is_truthy(val),
+        "LARP_SKIP_INTRO" => launch.skip_intro_env = is_truthy(val),
+        "LARP_SKIP_BINK" => launch.skip_bink = val.to_string(),
+        "LARP_DARK_TITLE" => launch.dark_title = val.to_string(),
+        "LARP_STRETCH" => launch.stretch = is_truthy(val),
+        "LARP_KEEP_GAME_TAA" => launch.keep_game_taa = is_truthy(val),
+        "LARP_D3D12_DRED" => launch.d3d12_dred = is_truthy(val),
+        "LARP_OPT_RELEASE_HELD" => launch.opt_release_held_zero = !is_truthy(val),
+        "LARP_SOUND_THREADS" => launch.sound_threads = is_truthy(val),
+        "LARP_AUDIO_LOCK" => launch.audio_lock = is_truthy(val),
+        "LARP_AUDIO_NOALLOC" => launch.audio_noalloc = is_truthy(val),
+        "LARP_DENORMALS" => launch.denormals = val.to_string(),
+        "LARP_PLACED_NORMAL" => launch.placed_normal = is_truthy(val),
+        "LARP_OWNERLESS_VIEWS" => launch.ownerless_views = val.to_string(),
+        "LARP_KEEP_DRAWN_PIPELINES" => launch.keep_drawn_pipelines = is_truthy(val),
+        "LARP_KEEP_GRAPHICS_PIPELINES" => launch.keep_graphics_pipelines = is_truthy(val),
+        "LARP_PRELOAD_THREADS" => launch.preload_threads = val.to_string(),
+        "LARP_PIPELINE_WAIT_MS" => launch.pipeline_wait_ms = val.to_string(),
+        "LARP_NVIDIA_SHADOW_REPLACE" => launch.nvidia_shadow_replace = val.to_string(),
+        "LARP_TEXTURE_AT_CACHE" => launch.texture_at_cache = is_truthy(val),
+        "LARP_CVV" => launch.cvv = is_truthy(val),
+        "LARP_AGILITY" => launch.disable_agility = !is_truthy(val),
+        "LARP_NO_ADVISOR" => launch.no_advisor = is_truthy(val),
+        "LARP_STACKS_AT_KILL" => launch.stacks_at_kill = is_truthy(val),
+        "LARP_TITLE_WATCHDOG" => launch.disable_watchdog = !is_truthy(val),
+        "LARP_DLSS_LOG" => launch.dlss_log = is_truthy(val),
+        "LARP_DSTORAGE_WORKERS" => launch.dstorage_workers = val.to_string(),
+        "LARP_DSTORAGE_STAGING_MB" => launch.dstorage_staging_mb = val.to_string(),
+        "LARP_KEPT_MIPS_MB" => launch.kept_mips_mb = val.to_string(),
+        "LARP_HOST_RAM_FLOOR_MB" => launch.host_ram_floor_mb = val.to_string(),
+        "LARP_LOG" => launch.log_filter = val.to_string(),
+        "LARP_CONTROLS" => launch.controls_mode = val.to_string(),
+        "LARP_MOUSE_CAMERA" => launch.mouse_camera = val.to_string(),
+        "LARP_KEYBOARD_DRIVING" => launch.keyboard_driving = is_truthy(val),
+        "LARP_WALK_KEY" => launch.walk_key = val.to_string(),
+        "LARP_WALK_SCALE" => launch.walk_scale = val.to_string(),
+        "LARP_LMB_MELEE" => launch.lmb_melee = is_truthy(val),
+        "LARP_ADS_SENS" => launch.ads_sens = val.to_string(),
+        "LARP_PROMPTS" => launch.prompts = val.to_string(),
+        "LARP_DS_TRIGGERS" => launch.ds_triggers = val.to_string(),
+        "LARP_DS_LIGHTBAR" => launch.ds_lightbar = val.to_string(),
+        "LARP_FLIGHT_MOUSE" => launch.flight_mouse = is_truthy(val),
+        "LARP_MAP_MOUSE" => launch.map_mouse = is_truthy(val),
+        "LARP_LANGUAGE" => launch.language = val.to_string(),
+        other if other.starts_with("LARP_") => {
+            if let Some(existing) = launch.custom_env.iter_mut().find(|e| e.key == other) {
+                existing.value = val.to_string();
+                existing.enabled = true;
+            } else {
+                launch.custom_env.push(CustomEnvVar {
+                    key: other.to_string(),
+                    value: val.to_string(),
+                    enabled: true,
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_env_contains_mfg_and_audio_switches() {
+        let cfg = LauncherConfig {
+            paths: PathConfig {
+                larp_dir: r"C:\Larp".to_string(),
+                game_dir: r"F:\Games\GTA6".to_string(),
+                active_exe_name: "larp-tr.exe".to_string(),
+                ..PathConfig::default()
+            },
+            build: BuildConfig::default(),
+            launch: LaunchConfig::default(),
+            active_profile_name: "Test".to_string(),
+            profiles: vec![],
+        };
+        let env = cfg.build_env_map(false);
+        assert_eq!(env.get("LARP_HOST_NAME").map(String::as_str), Some("victory.exe"));
+        assert_eq!(env.get("LARP_MFG_UNLOCKER").map(String::as_str), Some("1"));
+        assert_eq!(env.get("LARP_FG_BACKEND").map(String::as_str), Some("streamline"));
+        assert_eq!(env.get("LARP_D3D12_DRED").map(String::as_str), Some("1"));
+        assert_eq!(env.get("LARP_OPT_RELEASE_HELD").map(String::as_str), Some("0"));
+        assert_eq!(env.get("LARP_SOUND_THREADS").map(String::as_str), Some("1"));
+        assert_eq!(env.get("LARP_AUDIO_LOCK").map(String::as_str), Some("1"));
+        assert_eq!(env.get("LARP_AUDIO_NOALLOC").map(String::as_str), Some("1"));
+        assert_eq!(env.get("LARP_DENORMALS").map(String::as_str), Some("flush"));
+        assert_eq!(env.get("LARP_OWNERLESS_VIEWS").map(String::as_str), Some("1048576"));
+
+        let args = cfg.build_cli_args(false);
+        assert_eq!(args[0], "run");
+        assert!(args[1].ends_with("game_scarlett_master.exe"));
+        assert!(args.contains(&"--execute".to_string()));
+        assert!(args.contains(&"--console".to_string()));
+        assert!(args.contains(&"series-s".to_string()));
+        assert!(args.contains(&"-skipToIIS".to_string()));
+    }
+
+    #[test]
+    fn import_ps1_parses_env_exe_and_log() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("larp_ps1_import_{nanos}.ps1"));
+        let script = r#"
+$env:LARP_HOST_NAME = 'victory.exe'
+$env:LARP_MFG_UNLOCKER = '1'
+$env:LARP_FG_BACKEND = 'streamline'
+$env:LARP_D3D12_DRED = '1'
+$env:LARP_OPT_RELEASE_HELD = '0'
+$env:LARP_OWNERLESS_VIEWS = '2097152'
+$env:LARP_CUSTOM_FUTURE = '42'
+$log = Join-Path $logs 'play-custom.log'
+$p = Start-Process -FilePath (Join-Path $bin 'larp-tr.exe') -ArgumentList $args_
+"#;
+        fs::write(&tmp, script).unwrap();
+        let mut launch = LaunchConfig::default();
+        let mut paths = PathConfig::default();
+        let count = import_from_ps1_script(&tmp, &mut launch, &mut paths).unwrap();
+        let _ = fs::remove_file(&tmp);
+
+        assert_eq!(count, 7);
+        assert_eq!(paths.active_exe_name, "larp-tr.exe");
+        assert_eq!(paths.log_file_name, "play-custom.log");
+        assert_eq!(launch.ownerless_views, "2097152");
+        assert!(launch.custom_env.iter().any(|c| c.key == "LARP_CUSTOM_FUTURE" && c.value == "42"));
+    }
+}

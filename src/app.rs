@@ -1,0 +1,893 @@
+use crate::archive::{
+    ActiveBinaryInfo, ArchiveManifest, LegacyBackupCandidate, delete_archived_build,
+    ensure_active_is_archived, import_legacy_exe, inspect_active_binary, load_manifest,
+    restore_archived_build, save_manifest, scan_legacy_backups,
+};
+use crate::builder::{
+    BuildEvent, BuildPhase, ToolchainReport, detect_toolchain, spawn_build_pipeline,
+};
+use crate::config::LauncherConfig;
+use crate::github::{RepoRemoteStatus, count_commits_ahead, fetch_repo_status};
+use crate::runner::{
+    DiskStats, GameEvent, apply_nv_profile_elevated, compute_disk_stats, run_larp_utility,
+    spawn_game,
+};
+use crate::theme::{self, body_font, pal};
+use crate::ui::{build_view, dashboard, settings_view, sidebar, tools_view};
+use egui::{Align2, Color32, CornerRadius, Margin, Pos2, Stroke};
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavTab {
+    Dashboard,
+    Build,
+    Settings,
+    Tools,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsSubTab {
+    Directories,
+    ConsolePerf,
+    DisplayMfg,
+    AudioMemory,
+    Controls,
+    ProfilesCustom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolsSubTab {
+    Utilities,
+    LegacyImport,
+    LogViewer,
+    ControlsIni,
+}
+
+pub struct ToastMessage {
+    pub text: String,
+    pub is_error: bool,
+    pub created_at: Instant,
+}
+
+pub struct LarpLauncherApp {
+    pub config: LauncherConfig,
+    pub active_tab: NavTab,
+    pub settings_subtab: SettingsSubTab,
+    pub tools_subtab: ToolsSubTab,
+
+    // Archive state
+    pub archive_manifest: ArchiveManifest,
+    pub active_binary: ActiveBinaryInfo,
+    pub legacy_backups: Vec<LegacyBackupCandidate>,
+    pub archive_filter: String,
+    pub editing_archive_id: Option<String>,
+    pub editing_archive_label: String,
+
+    // GitHub state
+    pub remote_status: Option<RepoRemoteStatus>,
+    pub remote_error: Option<String>,
+    pub checking_github: bool,
+    github_rx: Option<Receiver<Result<RepoRemoteStatus, String>>>,
+    last_github_check: Instant,
+
+    // Toolchain state
+    pub toolchain: ToolchainReport,
+    toolchain_rx: Option<Receiver<ToolchainReport>>,
+
+    // Build state
+    pub build_phase: BuildPhase,
+    pub build_progress: f32,
+    pub build_progress_detail: String,
+    pub build_logs: Vec<String>,
+    build_rx: Option<Receiver<BuildEvent>>,
+    build_cancel: Option<Arc<AtomicBool>>,
+
+    // Game runtime state
+    pub game_running_pid: Option<u32>,
+    pub game_started_at: Option<Instant>,
+    pub game_input_ready: bool,
+    pub last_game_exit_code: Option<i32>,
+    pub game_logs: Vec<String>,
+    game_rx: Option<Receiver<GameEvent>>,
+    game_stop: Option<Arc<AtomicBool>>,
+
+    // Tools & UI buffers
+    pub utility_output: String,
+    pub disk_stats: DiskStats,
+    pub computing_disk_stats: bool,
+    disk_stats_rx: Option<Receiver<DiskStats>>,
+    pub log_search_filter: String,
+    pub disk_log_buffer: String,
+    pub controls_ini_buffer: String,
+    pub new_profile_name: String,
+    pub new_env_key: String,
+    pub new_env_val: String,
+
+    // Toast notification
+    toast: Option<ToastMessage>,
+
+    // Optional headless visual capture via LARP_CAPTURE_BMP env var
+    capture_bmp_path: Option<String>,
+    capture_frames: u32,
+    capture_requested: bool,
+}
+
+impl LarpLauncherApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+        theme::apply_theme(&cc.egui_ctx);
+
+        let config = LauncherConfig::load_or_create();
+        let archive_dir = config.paths.resolved_archive_dir();
+        let archive_manifest = load_manifest(&archive_dir);
+        let active_binary =
+            inspect_active_binary(&config.paths.active_exe_path(), &archive_manifest);
+        let legacy_backups =
+            scan_legacy_backups(&config.paths.bin_dir(), &config.paths.active_exe_name);
+
+        let mut app = Self {
+            config,
+            // Optional start tab for headless captures (LARP_START_TAB=build|settings|tools)
+            active_tab: match std::env::var("LARP_START_TAB").unwrap_or_default().as_str() {
+                "build" => NavTab::Build,
+                "settings" => NavTab::Settings,
+                "tools" => NavTab::Tools,
+                _ => NavTab::Dashboard,
+            },
+            settings_subtab: SettingsSubTab::Directories,
+            tools_subtab: ToolsSubTab::Utilities,
+
+            archive_manifest,
+            active_binary,
+            legacy_backups,
+            archive_filter: String::new(),
+            editing_archive_id: None,
+            editing_archive_label: String::new(),
+
+            remote_status: None,
+            remote_error: None,
+            checking_github: false,
+            github_rx: None,
+            last_github_check: Instant::now(),
+
+            toolchain: ToolchainReport::default(),
+            toolchain_rx: None,
+
+            build_phase: BuildPhase::Idle,
+            build_progress: 0.0,
+            build_progress_detail: String::new(),
+            build_logs: Vec::new(),
+            build_rx: None,
+            build_cancel: None,
+
+            game_running_pid: None,
+            game_started_at: None,
+            game_input_ready: false,
+            last_game_exit_code: None,
+            game_logs: Vec::new(),
+            game_rx: None,
+            game_stop: None,
+
+            utility_output: String::new(),
+            disk_stats: DiskStats::default(),
+            computing_disk_stats: false,
+            disk_stats_rx: None,
+            log_search_filter: String::new(),
+            disk_log_buffer: String::new(),
+            controls_ini_buffer: String::new(),
+            new_profile_name: String::new(),
+            new_env_key: String::new(),
+            new_env_val: String::new(),
+
+            toast: None,
+            capture_bmp_path: std::env::var("LARP_CAPTURE_BMP").ok().filter(|s| !s.is_empty()),
+            capture_frames: 0,
+            capture_requested: false,
+        };
+
+        app.refresh_toolchain();
+        app.refresh_disk_stats();
+        if app.config.build.auto_check_updates {
+            app.check_github_updates();
+        }
+        app
+    }
+
+    pub fn push_toast(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.toast = Some(ToastMessage {
+            text: msg.into(),
+            is_error,
+            created_at: Instant::now(),
+        });
+    }
+
+    pub fn save_config(&mut self) {
+        if let Err(e) = self.config.save() {
+            self.push_toast(e, true);
+        }
+    }
+
+    pub fn apply_profile(&mut self, index: usize) {
+        if let Some(prof) = self.config.profiles.get(index).cloned() {
+            self.config.launch = prof.launch;
+            self.config.active_profile_name = prof.name.clone();
+            self.save_config();
+            self.push_toast(format!("Profil yüklendi: {}", prof.name), false);
+        }
+    }
+
+    pub fn is_building(&self) -> bool {
+        self.build_rx.is_some()
+    }
+
+    pub fn is_game_running(&self) -> bool {
+        self.game_running_pid.is_some()
+    }
+
+    pub fn game_elapsed_display(&self) -> String {
+        if let Some(started) = self.game_started_at {
+            let secs = started.elapsed().as_secs();
+            let mins = secs / 60;
+            let rem = secs % 60;
+            format!("{mins:02}:{rem:02}")
+        } else {
+            "00:00".to_string()
+        }
+    }
+
+    pub fn active_commit_sha(&self) -> String {
+        if let Some(ref id) = self.active_binary.matched_archive_id {
+            if let Some(entry) = self.archive_manifest.entries.iter().find(|e| &e.id == id) {
+                return entry.commit_sha.clone();
+            }
+        }
+        String::new()
+    }
+
+    pub fn active_short_sha(&self) -> String {
+        if let Some(ref id) = self.active_binary.matched_archive_id {
+            if let Some(entry) = self.archive_manifest.entries.iter().find(|e| &e.id == id) {
+                return entry.short_sha.clone();
+            }
+        }
+        if self.active_binary.exists {
+            if let Some(ref sha) = self.active_binary.sha256 {
+                return format!("~{}", &sha[..7.min(sha.len())]);
+            }
+            "mevcut".to_string()
+        } else {
+            "yok".to_string()
+        }
+    }
+
+    pub fn commits_ahead(&self) -> Option<usize> {
+        let st = self.remote_status.as_ref()?;
+        let active_sha = self.active_commit_sha();
+        count_commits_ahead(&st.latest_commits, &active_sha)
+    }
+
+    pub fn refresh_archive_state(&mut self) {
+        let archive_dir = self.config.paths.resolved_archive_dir();
+        self.archive_manifest = load_manifest(&archive_dir);
+        self.active_binary =
+            inspect_active_binary(&self.config.paths.active_exe_path(), &self.archive_manifest);
+        self.legacy_backups = scan_legacy_backups(
+            &self.config.paths.bin_dir(),
+            &self.config.paths.active_exe_name,
+        );
+    }
+
+    pub fn snapshot_current_active(&mut self) {
+        let archive_dir = self.config.paths.resolved_archive_dir();
+        let active_exe = self.config.paths.active_exe_path();
+        match ensure_active_is_archived(&archive_dir, &active_exe, &mut self.archive_manifest) {
+            Ok(Some(entry)) => {
+                self.refresh_archive_state();
+                self.push_toast(
+                    format!("Aktif sürüm arşive kaydedildi ({}).", entry.short_sha),
+                    false,
+                );
+            }
+            Ok(None) => self.push_toast("Mevcut sürüm zaten arşivde kayıtlı.", false),
+            Err(e) => self.push_toast(e, true),
+        }
+    }
+
+    pub fn restore_archive_entry(&mut self, entry_id: &str) {
+        if self.is_game_running() {
+            self.push_toast("Oyun çalışırken sürüm değiştirilemez!", true);
+            return;
+        }
+        let archive_dir = self.config.paths.resolved_archive_dir();
+        let active_exe = self.config.paths.active_exe_path();
+        match restore_archived_build(
+            &archive_dir,
+            &active_exe,
+            entry_id,
+            &mut self.archive_manifest,
+        ) {
+            Ok(entry) => {
+                self.refresh_archive_state();
+                self.push_toast(
+                    format!(
+                        "{} sürümü {} olarak aktif edildi (pipeline cache korundu).",
+                        entry.short_sha, self.config.paths.active_exe_name
+                    ),
+                    false,
+                );
+            }
+            Err(e) => self.push_toast(e, true),
+        }
+    }
+
+    pub fn delete_archive_entry(&mut self, entry_id: &str) {
+        let archive_dir = self.config.paths.resolved_archive_dir();
+        match delete_archived_build(&archive_dir, entry_id, &mut self.archive_manifest) {
+            Ok(()) => {
+                self.refresh_archive_state();
+                self.push_toast("Arşiv sürümü silindi.", false);
+            }
+            Err(e) => self.push_toast(e, true),
+        }
+    }
+
+    pub fn toggle_archive_pin(&mut self, entry_id: &str) {
+        if let Some(entry) = self
+            .archive_manifest
+            .entries
+            .iter_mut()
+            .find(|e| e.id == entry_id)
+        {
+            entry.pinned = !entry.pinned;
+            let archive_dir = self.config.paths.resolved_archive_dir();
+            let _ = save_manifest(&archive_dir, &self.archive_manifest);
+        }
+    }
+
+    pub fn update_archive_label(&mut self, entry_id: &str, new_label: String) {
+        if let Some(entry) = self
+            .archive_manifest
+            .entries
+            .iter_mut()
+            .find(|e| e.id == entry_id)
+        {
+            entry.label = new_label.trim().to_string();
+            let archive_dir = self.config.paths.resolved_archive_dir();
+            if let Err(e) = save_manifest(&archive_dir, &self.archive_manifest) {
+                self.push_toast(e, true);
+            } else {
+                self.push_toast("Arşiv etiketi güncellendi.", false);
+            }
+        }
+    }
+
+    pub fn import_single_legacy_backup(&mut self, path: &Path, move_file: bool) {
+        let archive_dir = self.config.paths.resolved_archive_dir();
+        match import_legacy_exe(path, &archive_dir, &mut self.archive_manifest, move_file) {
+            Ok(true) => {
+                self.refresh_archive_state();
+                self.push_toast("Eski yedek sol arşiv menüsüne aktarıldı.", false);
+            }
+            Ok(false) => self.push_toast("Bu dosya (aynı SHA-256) zaten arşivde mevcut.", false),
+            Err(e) => self.push_toast(e, true),
+        }
+    }
+
+    pub fn import_all_legacy_backups(&mut self, move_files: bool) {
+        let archive_dir = self.config.paths.resolved_archive_dir();
+        let candidates = self.legacy_backups.clone();
+        let mut added = 0usize;
+        let mut skipped = 0usize;
+        for c in candidates {
+            match import_legacy_exe(&c.path, &archive_dir, &mut self.archive_manifest, move_files) {
+                Ok(true) => added += 1,
+                Ok(false) => skipped += 1,
+                Err(e) => {
+                    self.push_toast(e, true);
+                    break;
+                }
+            }
+        }
+        self.refresh_archive_state();
+        self.push_toast(
+            format!("{added} eski yedek arşive aktarıldı ({skipped} zaten mevcuttu)."),
+            false,
+        );
+    }
+
+    pub fn check_github_updates(&mut self) {
+        if self.checking_github {
+            return;
+        }
+        self.checking_github = true;
+        self.remote_error = None;
+        self.last_github_check = Instant::now();
+
+        let slug = self.config.build.repo_slug.clone();
+        let branch = self.config.build.branch.clone();
+        let (tx, rx) = mpsc::channel();
+        self.github_rx = Some(rx);
+
+        thread::spawn(move || {
+            let res = fetch_repo_status(&slug, &branch);
+            let _ = tx.send(res);
+        });
+    }
+
+    pub fn refresh_toolchain(&mut self) {
+        let dxc_override = self.config.build.dxc_path.clone();
+        let (tx, rx) = mpsc::channel();
+        self.toolchain_rx = Some(rx);
+        thread::spawn(move || {
+            let _ = tx.send(detect_toolchain(&dxc_override));
+        });
+    }
+
+    pub fn refresh_disk_stats(&mut self) {
+        if self.computing_disk_stats {
+            return;
+        }
+        self.computing_disk_stats = true;
+        let cfg = self.config.clone();
+        let (tx, rx) = mpsc::channel();
+        self.disk_stats_rx = Some(rx);
+        thread::spawn(move || {
+            let _ = tx.send(compute_disk_stats(&cfg));
+        });
+    }
+
+    pub fn start_build(&mut self) {
+        if self.is_building() {
+            return;
+        }
+        if self.is_game_running() {
+            self.push_toast("Oyun açıkken derleme kurulumu yapılamaz; önce oyunu kapatın.", true);
+            return;
+        }
+
+        self.build_logs.clear();
+        self.build_phase = BuildPhase::Fetching;
+        self.build_progress = 0.03;
+        self.build_progress_detail = "Başlatılıyor...".to_string();
+
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.build_rx = Some(rx);
+        self.build_cancel = Some(Arc::clone(&cancel));
+
+        spawn_build_pipeline(
+            self.config.paths.clone(),
+            self.config.build.clone(),
+            tx,
+            cancel,
+        );
+    }
+
+    pub fn cancel_build(&mut self) {
+        if let Some(ref flag) = self.build_cancel {
+            flag.store(true, Ordering::Relaxed);
+            self.push_toast("Derleme iptal ediliyor...", false);
+        }
+    }
+
+    pub fn launch_game(&mut self, preload_only: bool) {
+        if self.is_game_running() || self.is_building() {
+            return;
+        }
+        self.game_logs.clear();
+        self.game_input_ready = false;
+        self.last_game_exit_code = None;
+
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.game_rx = Some(rx);
+        self.game_stop = Some(Arc::clone(&stop));
+
+        spawn_game(self.config.clone(), preload_only, tx, stop);
+    }
+
+    pub fn stop_game(&mut self) {
+        if let Some(ref flag) = self.game_stop {
+            flag.store(true, Ordering::Relaxed);
+            self.push_toast("Oyun süreci sonlandırılıyor...", false);
+        }
+    }
+
+    pub fn run_utility_command(&mut self, args: &[&str]) {
+        let exe = self.config.paths.active_exe_path();
+        let dir = self.config.paths.larp_path();
+        let env = self.config.build_env_map(false);
+        match run_larp_utility(&exe, &dir, &env, args) {
+            Ok(out) => {
+                self.utility_output = if out.is_empty() {
+                    "(Komut başarıyla tamamlandı)".to_string()
+                } else {
+                    out
+                };
+                self.push_toast(format!("Komut tamamlandı: larp {}", args.join(" ")), false);
+            }
+            Err(e) => {
+                self.utility_output = e.clone();
+                self.push_toast("Komut hata döndürdü.", true);
+            }
+        }
+    }
+
+    pub fn run_nv_profile_admin(&mut self, mb: u32) {
+        let exe = self.config.paths.active_exe_path();
+        match apply_nv_profile_elevated(&exe, mb) {
+            Ok(()) => {
+                self.push_toast(
+                    format!("NVIDIA shader heap profili {mb} MB olarak uygulandı!"),
+                    false,
+                );
+                self.run_utility_command(&["nv-profile"]);
+            }
+            Err(e) => self.push_toast(e, true),
+        }
+    }
+
+    pub fn reload_disk_log(&mut self) {
+        let path = self.config.paths.resolved_log_file();
+        match fs::read_to_string(&path) {
+            Ok(content) => {
+                // Keep tail if huge
+                let max_bytes = 250_000;
+                if content.len() > max_bytes {
+                    let start = content.len() - max_bytes;
+                    let slice = &content[content.ceil_char_boundary(start)..];
+                    self.disk_log_buffer = slice.to_string();
+                } else {
+                    self.disk_log_buffer = content;
+                }
+            }
+            Err(e) => {
+                self.disk_log_buffer = format!("Log okunamadı ({}): {e}", path.display());
+            }
+        }
+    }
+
+    pub fn load_controls_ini_file(&mut self) {
+        let path = self.config.paths.resolved_controls_ini();
+        match fs::read_to_string(&path) {
+            Ok(s) => self.controls_ini_buffer = s,
+            Err(e) => {
+                self.controls_ini_buffer = format!(
+                    "; {} okunamadı: {e}\n; Kaydet dediğinizde yeni dosya oluşturulur.\n",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    pub fn save_controls_ini_file(&mut self) {
+        let path = self.config.paths.resolved_controls_ini();
+        match fs::write(&path, &self.controls_ini_buffer) {
+            Ok(()) => self.push_toast(format!("Kaydedildi: {}", path.display()), false),
+            Err(e) => self.push_toast(format!("controls.ini kaydedilemedi: {e}"), true),
+        }
+    }
+
+    fn poll_background_workers(&mut self, ctx: &egui::Context) {
+        // 1. GitHub status receiver
+        if let Some(ref rx) = self.github_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.checking_github = false;
+                self.github_rx = None;
+                match result {
+                    Ok(st) => {
+                        self.remote_status = Some(st);
+                        self.remote_error = None;
+                    }
+                    Err(e) => {
+                        self.remote_error = Some(e);
+                    }
+                }
+            }
+        }
+
+        // Periodic GitHub update poll
+        if self.config.build.auto_check_updates && !self.checking_github {
+            let mins = self.config.build.auto_check_interval_mins.max(5) as u64;
+            if self.last_github_check.elapsed() >= Duration::from_secs(mins * 60) {
+                self.check_github_updates();
+            }
+        }
+
+        // 2. Toolchain receiver
+        if let Some(ref rx) = self.toolchain_rx {
+            if let Ok(report) = rx.try_recv() {
+                self.toolchain = report;
+                self.toolchain_rx = None;
+            }
+        }
+
+        // 3. Disk stats receiver
+        if let Some(ref rx) = self.disk_stats_rx {
+            if let Ok(stats) = rx.try_recv() {
+                self.disk_stats = stats;
+                self.computing_disk_stats = false;
+                self.disk_stats_rx = None;
+            }
+        }
+
+        // 4. Build pipeline events
+        let mut build_finished = false;
+        let mut build_events = Vec::new();
+        if let Some(ref rx) = self.build_rx {
+            while let Ok(ev) = rx.try_recv() {
+                build_events.push(ev);
+            }
+        }
+        for ev in build_events {
+            match ev {
+                BuildEvent::Phase(p) => self.build_phase = p,
+                BuildEvent::Log(line) => {
+                    self.build_logs.push(line);
+                    if self.build_logs.len() > 4000 {
+                        let excess = self.build_logs.len() - 4000;
+                        self.build_logs.drain(0..excess);
+                    }
+                }
+                BuildEvent::Progress { fraction, detail } => {
+                    self.build_progress = fraction.clamp(0.0, 1.0);
+                    self.build_progress_detail = detail;
+                }
+                BuildEvent::Finished(result) => {
+                    build_finished = true;
+                    match result {
+                        Ok(outcome) => {
+                            self.refresh_archive_state();
+                            self.refresh_disk_stats();
+                            self.push_toast(
+                                format!(
+                                    "Güncellendi! {} ({:.1} sn) • Shader: {} yeni / {} güncel • Pipeline cache korundu!",
+                                    outcome.archived_entry.short_sha,
+                                    outcome.elapsed_secs,
+                                    outcome.shaders_copied,
+                                    outcome.shaders_skipped
+                                ),
+                                false,
+                            );
+                        }
+                        Err(e) => {
+                            self.push_toast(e, true);
+                        }
+                    }
+                }
+            }
+        }
+        if build_finished {
+            self.build_rx = None;
+            self.build_cancel = None;
+        }
+
+        // 5. Game process events
+        let mut game_finished = false;
+        let mut game_events = Vec::new();
+        if let Some(ref rx) = self.game_rx {
+            while let Ok(ev) = rx.try_recv() {
+                game_events.push(ev);
+            }
+        }
+        for ev in game_events {
+            match ev {
+                GameEvent::Started {
+                    pid,
+                    preload_only,
+                    ..
+                } => {
+                    self.game_running_pid = Some(pid);
+                    self.game_started_at = Some(Instant::now());
+                    self.push_toast(
+                        if preload_only {
+                            format!("Pipeline Preload başladı (PID {pid})...")
+                        } else {
+                            format!("Oyun başlatıldı (PID {pid})!")
+                        },
+                        false,
+                    );
+                }
+                GameEvent::LogLine(line) => {
+                    self.game_logs.push(line);
+                    if self.game_logs.len() > 4000 {
+                        let excess = self.game_logs.len() - 4000;
+                        self.game_logs.drain(0..excess);
+                    }
+                }
+                GameEvent::InputReady => {
+                    self.game_input_ready = true;
+                    self.push_toast("Tüm pipeline'lar hazır — oyun girdisi açıldı!", false);
+                }
+                GameEvent::Exited {
+                    exit_code,
+                    elapsed_secs,
+                    preload_only,
+                } => {
+                    game_finished = true;
+                    self.last_game_exit_code = exit_code;
+                    let msg = if preload_only {
+                        format!(
+                            "Pipeline Preload tamamlandı (kod: {:?}, {:.1} sn).",
+                            exit_code, elapsed_secs
+                        )
+                    } else {
+                        format!(
+                            "Oyun kapandı (çıkış kodu: {:?}, süre: {:.1} sn).",
+                            exit_code, elapsed_secs
+                        )
+                    };
+                    self.push_toast(msg, exit_code.is_some_and(|c| c != 0));
+                }
+                GameEvent::Error(e) => {
+                    game_finished = true;
+                    self.push_toast(e, true);
+                }
+            }
+        }
+        if game_finished {
+            self.game_running_pid = None;
+            self.game_started_at = None;
+            self.game_input_ready = false;
+            self.game_rx = None;
+            self.game_stop = None;
+        }
+
+        // Expire toast after 5 seconds
+        if let Some(ref t) = self.toast {
+            if t.created_at.elapsed() > Duration::from_secs(5) {
+                self.toast = None;
+            }
+        }
+
+        // Request periodic repaint while background tasks or animations are running
+        if self.is_building()
+            || self.is_game_running()
+            || self.checking_github
+            || self.computing_disk_stats
+            || self.toast.is_some()
+        {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(600));
+        }
+    }
+
+    fn show_toast_overlay(&self, ctx: &egui::Context) {
+        let Some(ref toast) = self.toast else {
+            return;
+        };
+        let accent = if toast.is_error {
+            pal::DANGER
+        } else {
+            pal::SUCCESS
+        };
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("vice_toast_area"))
+            .fixed_pos(Pos2::new(screen.right() - 20.0, screen.bottom() - 20.0))
+            .pivot(Align2::RIGHT_BOTTOM)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(pal::BG_RAISED)
+                    .stroke(Stroke::new(1.0, pal::BORDER_ACTIVE))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(14, 11))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 6],
+                        blur: 18,
+                        spread: 0,
+                        color: Color32::from_black_alpha(120),
+                    })
+                    .show(ui, |ui| {
+                        ui.set_max_width(480.0);
+                        ui.horizontal(|ui| {
+                            let (dot, _) = ui.allocate_exact_size(egui::Vec2::new(8.0, 16.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 4.0, accent);
+                            ui.label(
+                                egui::RichText::new(&toast.text)
+                                    .font(body_font(13.0))
+                                    .color(pal::TEXT_PRIMARY),
+                            );
+                        });
+                    });
+            });
+    }
+}
+
+impl eframe::App for LarpLauncherApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_background_workers(ctx);
+
+        // Left Sidebar (Navigation + Sürüm Arşivi)
+        sidebar::show_sidebar(self, ctx);
+
+        // Main Central Panel
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(pal::BG_DEEP)
+                    .inner_margin(Margin::symmetric(24, 20)),
+            )
+            .show(ctx, |ui| match self.active_tab {
+                NavTab::Dashboard => dashboard::show_dashboard(self, ui),
+                NavTab::Build => build_view::show_build_view(self, ui),
+                NavTab::Settings => settings_view::show_settings_view(self, ui),
+                NavTab::Tools => tools_view::show_tools_view(self, ui),
+            });
+
+        // Floating toast notifications
+        self.show_toast_overlay(ctx);
+
+        // Optional automated OpenGL framebuffer capture when LARP_CAPTURE_BMP is set
+        if let Some(ref out_path) = self.capture_bmp_path.clone() {
+            self.capture_frames += 1;
+            let mut captured_img: Option<Arc<egui::ColorImage>> = None;
+            ctx.input(|i| {
+                for ev in &i.events {
+                    if let egui::Event::Screenshot { image, .. } = ev {
+                        captured_img = Some(Arc::clone(image));
+                    }
+                }
+            });
+            if let Some(img) = captured_img {
+                let _ = write_color_image_bmp(Path::new(out_path), &img);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if !self.capture_requested && self.capture_frames >= 20 {
+                self.capture_requested = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                    egui::UserData::default(),
+                ));
+            }
+            ctx.request_repaint();
+        }
+    }
+}
+
+fn write_color_image_bmp(path: &Path, img: &egui::ColorImage) -> std::io::Result<()> {
+    let w = img.width() as u32;
+    let h = img.height() as u32;
+    let row_bytes = (w * 3).div_ceil(4) * 4;
+    let pixel_data_size = row_bytes * h;
+    let file_size = 54 + pixel_data_size;
+    let mut buf = Vec::with_capacity(file_size as usize);
+    // BMP header (14 bytes)
+    buf.extend_from_slice(b"BM");
+    buf.extend_from_slice(&file_size.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&54u32.to_le_bytes());
+    // DIB header (40 bytes)
+    buf.extend_from_slice(&40u32.to_le_bytes());
+    buf.extend_from_slice(&(w as i32).to_le_bytes());
+    buf.extend_from_slice(&(-(h as i32)).to_le_bytes()); // top-down
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&24u16.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&pixel_data_size.to_le_bytes());
+    buf.extend_from_slice(&2835u32.to_le_bytes());
+    buf.extend_from_slice(&2835u32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let p = img.pixels[y * w as usize + x];
+            buf.push(p.b());
+            buf.push(p.g());
+            buf.push(p.r());
+        }
+        let pad = (row_bytes - w * 3) as usize;
+        buf.extend(std::iter::repeat_n(0u8, pad));
+    }
+    fs::write(path, buf)
+}
+
+/// Window / taskbar icon from the bundled flamingo PNG.
+pub fn load_app_icon() -> egui::IconData {
+    crate::theme::load_png_icon(include_bytes!("../assets/icon/icon-256.png"))
+}
