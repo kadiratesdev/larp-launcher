@@ -33,6 +33,7 @@ pub enum NavTab {
     Build,
     Settings,
     Tools,
+    Versions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +87,7 @@ pub struct LarpLauncherApp {
 
     // Self-update
     pub update: UpdateState,
+    pub versions: crate::ui::versions_view::VersionsState,
     pub offline: bool,
     window_saved_at: Instant,
 
@@ -165,6 +167,7 @@ impl LarpLauncherApp {
                 "build" => NavTab::Build,
                 "settings" => NavTab::Settings,
                 "tools" => NavTab::Tools,
+                "versions" => NavTab::Versions,
                 _ => NavTab::Dashboard,
             },
             settings_subtab: match std::env::var("LARP_START_SUBTAB").unwrap_or_default().as_str() {
@@ -199,6 +202,7 @@ impl LarpLauncherApp {
             branches_rx: None,
             branches_requested: false,
             update: UpdateState::default(),
+            versions: Default::default(),
             offline: false,
             window_saved_at: Instant::now(),
 
@@ -695,10 +699,18 @@ impl LarpLauncherApp {
         self.update.poll();
         match self.update.phase.clone() {
             UpdatePhase::Ready(r) if self.is_idle() => {
-                self.push_toast(
-                    tf!("Güncelleniyor {0} → {1}", format!("v{}", updater::CURRENT_VERSION), r.tag.clone()),
-                    false,
-                );
+                let from = format!("v{}", updater::CURRENT_VERSION);
+                if r.rollback {
+                    // Otherwise the next startup would update straight back to the latest release.
+                    self.config.auto_update = false;
+                    self.save_config();
+                    self.push_toast(
+                        tf!("Eski sürüme dönülüyor {0} → {1} · otomatik güncelleme kapatıldı", from, r.tag.clone()),
+                        false,
+                    );
+                } else {
+                    self.push_toast(tf!("Güncelleniyor {0} → {1}", from, r.tag.clone()), false);
+                }
                 self.update.phase = UpdatePhase::Applying(r, Instant::now());
             }
             UpdatePhase::Applying(r, since) if since.elapsed() > Duration::from_millis(900) => {
@@ -1072,6 +1084,7 @@ impl eframe::App for LarpLauncherApp {
                         NavTab::Build => build_view::show_build_view(self, ui),
                         NavTab::Settings => settings_view::show_settings_view(self, ui),
                         NavTab::Tools => tools_view::show_tools_view(self, ui),
+                        NavTab::Versions => crate::ui::versions_view::show_versions_view(self, ui),
                     }
                 });
             });

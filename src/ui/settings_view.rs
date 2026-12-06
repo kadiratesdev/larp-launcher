@@ -166,7 +166,7 @@ fn dir_picker_row(
 
 /// Language, self-update and GitHub access settings.
 fn show_launcher_card(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
-    use crate::updater::{CURRENT_VERSION, UpdatePhase};
+    use crate::updater::CURRENT_VERSION;
     let mut changed = false;
     card(ui, Some(pal::CYAN), |ui| {
         ui.label(
@@ -204,44 +204,14 @@ fn show_launcher_card(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 .font(body_font(12.5))
                 .color(pal::TEXT_SECONDARY),
         );
-        if ui
-            .checkbox(&mut app.config.auto_update, tr("Otomatik güncelle"))
-            .on_hover_text(tr("Açılışta GitHub'daki son sürüme bakar, yeni sürümü indirip doğrular ve kendini yeniler."))
-            .changed()
-        {
-            changed = true;
+        ui.label(
+            egui::RichText::new(tr("Güncelleme ayarları (otomatik güncelleme, denetleme, günlük) Sürümler ekranına taşındı."))
+                .font(body_font(11.5))
+                .color(pal::TEXT_MUTED),
+        );
+        if ui.link(tr("Sürümler ekranını aç")).clicked() {
+            app.active_tab = crate::app::NavTab::Versions;
         }
-        ui.horizontal_wrapped(|ui| {
-            let busy = app.update.busy() || app.offline;
-            if ui
-                .add_enabled(!busy, egui::Button::new(tr("Güncellemeleri denetle")))
-                .clicked()
-            {
-                app.start_update_check(true);
-            }
-            let url = app
-                .update
-                .release_url
-                .clone()
-                .filter(|u| !u.is_empty())
-                .unwrap_or_else(|| "https://github.com/kadiratesdev/larp-launcher/releases/latest".to_string());
-            if ui.link(tr("Sürüm notları")).clicked() {
-                let _ = open::that(url);
-            }
-            let (txt, col) = match &app.update.phase {
-                UpdatePhase::Idle => (String::new(), pal::TEXT_MUTED),
-                UpdatePhase::Checking => (tr("Denetleniyor…").to_string(), pal::TEXT_MUTED),
-                UpdatePhase::UpToDate => (tf!("Güncelsiniz (v{0})", CURRENT_VERSION), pal::SUCCESS),
-                UpdatePhase::Downloading(p) => (tf!("Güncelleme indiriliyor %{0}", p), pal::CYAN),
-                UpdatePhase::Ready(_) | UpdatePhase::Applying(..) => {
-                    (tr("Güncelleme hazır, yeniden başlat").to_string(), pal::PINK)
-                }
-                UpdatePhase::Failed(e) => (tf!("Güncelleme başarısız: {0}", e), pal::DANGER),
-            };
-            if !txt.is_empty() {
-                ui.label(egui::RichText::new(txt).font(body_font(12.0)).color(col));
-            }
-        });
 
         ui.add_space(12.0);
         ui.label(

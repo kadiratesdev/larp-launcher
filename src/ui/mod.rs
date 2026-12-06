@@ -4,6 +4,7 @@ pub mod settings_view;
 pub mod sidebar;
 pub mod tools_view;
 pub mod titlebar;
+pub mod versions_view;
 
 /// Shorten a long path to its tail so it never runs past the card edge; the full path stays in the tooltip.
 pub fn short_path(p: &str, max_chars: usize) -> String {

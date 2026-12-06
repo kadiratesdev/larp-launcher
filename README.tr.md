@@ -25,12 +25,12 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 ## Ekran görüntüleri
 
 <p align="center">
-  <img src="docs/screenshots/after-icon-dashboard.png" alt="Ana ekran" width="900">
+  <img src="docs/screenshots/tr/dashboard.png" alt="Ana ekran" width="900">
 </p>
 
-| Derleme | Parametreler | Loglar ve araçlar |
-| --- | --- | --- |
-| <img src="docs/screenshots/build-tools-card.png" alt="Tek tuşla derleme araçları kartı"> | <img src="docs/screenshots/after-settings.png" alt="Parametreler ekranı"> | <img src="docs/screenshots/after-tools.png" alt="Loglar ve araçlar ekranı"> |
+| Derleme | Parametreler | Loglar ve araçlar | Sürümler |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/tr/build.png" alt="Tek tuşla derleme araçları kartı"> | <img src="docs/screenshots/tr/settings.png" alt="Parametreler ekranı"> | <img src="docs/screenshots/tr/tools.png" alt="Loglar ve araçlar ekranı"> | <img src="docs/screenshots/tr/versions.png" alt="Sürüm listesi, notlar ve geri dönüş ekranı"> |
 
 ## Özellikler
 
@@ -41,7 +41,8 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 - **Yerleşik araçlar.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader heap (`nv-profile`) kontrolü ve yönetici yetkisiyle 1024 / 2048 MB uygulama, `zip-logs`, disk ve önbellek kullanımı, canlı oturum logu, diskteki log görüntüleyici ve `controls.ini` düzenleyici.
 - **Tek tuşla derleme araçları.** Derleme sekmesi Git, MSVC C++ Build Tools, Windows SDK (DXC) ve Rust'ı denetler ve eksik olanları kurabilir. Kurulu araçlar da yeniden kurulup onarılabilir; kurulum akışını denemek için uygundur.
 - **9 arayüz dili.** English, Türkçe, 中文 (简体), Español, Русский, Français, Polski, Português ve Deutsch. İlk açılışta Windows ekran dilini izler, başlık çubuğundan veya Parametreler'den anında değiştirilir. Çevirisi eksik metinler İngilizce görünür.
-- **Kendini güncelleme.** Açılışta son [GitHub release](https://github.com/kadiratesdev/larp-launcher/releases) denetlenir, `Larp-Launcher.exe` indirilir, SHA-256 (`Larp-Launcher.exe.sha256`) doğrulanır, exe yerinde değiştirilir ve uygulama yeniden başlar. Oyun, derleme veya kurulum sürerken güncelleme yapılmaz. Parametreler > Dizinler > Güncellemeler bölümünden kapatılabilir.
+- **Kendini güncelleme.** Açılışta son [GitHub release](https://github.com/kadiratesdev/larp-launcher/releases) denetlenir, `Larp-Launcher.exe` indirilir, SHA-256 (`Larp-Launcher.exe.sha256`) doğrulanır, exe yerinde değiştirilir ve uygulama yeniden başlar. Oyun, derleme veya kurulum sürerken güncelleme yapılmaz. Sürümler ekranından kapatılabilir.
+- **Sürüm yönetimi.** **Sürümler** sekmesi yüklü sürümü, güncel olup olmadığınızı ve notlarıyla birlikte tüm GitHub release listesini gösterir. Her release için **Bu sürüme geç** düğmesi tek tıkla yükseltme veya geri dönüş sağlar (indirme SHA-256 ile doğrulanır; doğrulanabilir hash'i olmayan eski sürümlerde düğme kapalıdır). Geri dönüldüğünde otomatik güncelleme kapanır, böylece launcher hemen son sürüme atlamaz. Otomatik güncelleme anahtarı, **Güncellemeleri denetle** ve güncelleme günlüğü de burada.
 - **GitHub API'ye nazik.** Sonuçlar ETag ile önbelleğe alınır (304 yanıtları limitten düşmez), son kontrol tazeyse açılış kontrolü atlanır, dallar yalnızca seçici açılınca çekilir, `GITHUB_TOKEN` / `GH_TOKEN`, `gh auth token` veya Parametreler'deki token limiti saatte 5000'e çıkarır ve limit dolunca tekrar tekrar denemek yerine beklenir.
 
 ## Gereksinimler
@@ -62,7 +63,7 @@ Oyun dizini, larp çalışma klasörü ve sabit exe adı Parametreler ekranında
 ## Tek tuşla derleme araçları
 
 <p align="center">
-  <img src="docs/screenshots/build-tools-card.png" alt="Derleme araçları kartı" width="900">
+  <img src="docs/screenshots/tr/build.png" alt="Derleme araçları kartı" width="900">
 </p>
 
 **Derleme** sekmesindeki **Derleme araçları** kartı Git, MSVC C++ Build Tools, Windows SDK shader derleyicisi (DXC) ve Rust'ı denetler. **Eksikleri tek tuşla kur** yalnızca eksik olanları kurar. **Kurulu olsa da yeniden kur / onar** kutusunu işaretleyin veya satırdaki **Yeniden kur / onar** düğmesini kullanın; araçlar zaten kuruluysa da aynı akış çalışır.
@@ -99,7 +100,7 @@ Ayarlar `%LOCALAPPDATA%\Larp-Launcher\config.json` dosyasında saklanır. Git ka
 Larp-Launcher/
 ├── assets/icon/          # Uygulama ikonu, kenar çubuğu logosu
 ├── assets/fonts/         # Gömülü Inter yazı tipi (OFL)
-├── docs/screenshots/     # README görselleri
+├── docs/screenshots/     # README görselleri (en/ ve tr/)
 ├── src/
 │   ├── main.rs           # Pencere ve başlatma
 │   ├── app.rs            # Uygulama durumu

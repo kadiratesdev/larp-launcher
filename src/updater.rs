@@ -24,6 +24,8 @@ pub struct ReadyUpdate {
     pub path: PathBuf,
     pub tag: String,
     pub release_url: String,
+    /// Installing an older version than the running one (turns auto-update off when applied).
+    pub rollback: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -81,6 +83,21 @@ impl UpdateState {
         });
     }
 
+    /// Install a specific release (switch / roll back). `rel` comes from the releases list.
+    pub fn start_install(&mut self, rel: GhRelease) {
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.manual = true;
+        self.phase = UpdatePhase::Checking;
+        thread::spawn(move || {
+            let r = download_release(&rel, &tx);
+            if let Err(e) = r {
+                log(&format!("install {} failed: {e}", rel.tag_name));
+                let _ = tx.send(Msg::Failed(e));
+            }
+        });
+    }
+
     /// Drain worker messages. Returns true when something changed.
     pub fn poll(&mut self) {
         let Some(ref rx) = self.rx else { return };
@@ -104,16 +121,22 @@ impl UpdateState {
     }
 }
 
-fn log(line: &str) {
+pub fn log_path() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("Larp-Launcher");
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("update.log")) {
+    base.join("Larp-Launcher").join("update.log")
+}
+
+fn log(line: &str) {
+    let path = log_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "[{}] {line}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     }
 }
 
-fn parse_ver(v: &str) -> Vec<u64> {
+pub fn parse_ver(v: &str) -> Vec<u64> {
     v.trim()
         .trim_start_matches(['v', 'V'])
         .split(['-', '+'])
@@ -213,13 +236,31 @@ fn run_update_job(token: &str, manual: bool, tx: &mpsc::Sender<Msg>) -> Result<(
         let _ = tx.send(Msg::UpToDate { release_url: rel.html_url.clone() });
         return Ok(());
     }
+    download_release(&rel, tx)
+}
+
+/// Why a release cannot be installed from inside the launcher (None = installable).
+pub fn not_installable_reason(rel: &GhRelease) -> Option<&'static str> {
+    if !rel.assets.iter().any(|a| a.name.eq_ignore_ascii_case(EXE_ASSET)) {
+        return Some("no-exe");
+    }
+    let has_sha_asset = rel.assets.iter().any(|a| a.name.eq_ignore_ascii_case(SHA_ASSET));
+    let has_body_sha = rel.body.as_deref().and_then(|b| find_hex64(b, true)).is_some();
+    if !has_sha_asset && !has_body_sha {
+        return Some("no-sha");
+    }
+    None
+}
+
+fn download_release(rel: &GhRelease, tx: &mpsc::Sender<Msg>) -> Result<(), String> {
     let asset = rel
         .assets
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case(EXE_ASSET))
         .ok_or_else(|| format!("release {} has no {EXE_ASSET} asset", rel.tag_name))?;
-    let expected = expected_sha(&rel)?;
-    log(&format!("update {} -> {}: downloading {}", CURRENT_VERSION, rel.tag_name, asset.browser_download_url));
+    let expected = expected_sha(rel)?;
+    let rollback = !is_newer(&rel.tag_name, CURRENT_VERSION);
+    log(&format!("install {} -> {}: downloading {}", CURRENT_VERSION, rel.tag_name, asset.browser_download_url));
 
     let exe = exe_path()?;
     let mut part_name = exe.file_name().map(|n| n.to_os_string()).unwrap_or_default();
@@ -269,6 +310,7 @@ fn run_update_job(token: &str, manual: bool, tx: &mpsc::Sender<Msg>) -> Result<(
         path: new_path,
         tag: rel.tag_name.clone(),
         release_url: rel.html_url.clone().unwrap_or_default(),
+        rollback,
     }));
     Ok(())
 }

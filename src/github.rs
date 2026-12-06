@@ -60,6 +60,10 @@ pub struct GhRelease {
     pub body: Option<String>,
     #[serde(default)]
     pub assets: Vec<GhAsset>,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default)]
+    pub prerelease: bool,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -73,7 +77,7 @@ struct GhBranch {
     name: String,
 }
 
-fn format_iso_to_local(iso: &str) -> String {
+pub fn format_iso_to_local(iso: &str) -> String {
     DateTime::parse_from_rfc3339(iso)
         .map(|dt| {
             let local: DateTime<Local> = dt.into();
@@ -295,6 +299,24 @@ pub fn fetch_latest_release(slug: &str, cfg_token: &str, max_age_secs: i64) -> R
         cfg_token,
         max_age_secs,
     )?;
+    serde_json::from_str(&body).map_err(|e| GhError::Other(e.to_string()))
+}
+
+/// Releases page (newest first). `page` is 1-based. Served through the shared ETag/auth/back-off
+/// client, so reopening the tab costs no API quota while the cache is fresh.
+pub const RELEASES_PER_PAGE: usize = 20;
+
+pub fn fetch_releases_page(
+    slug: &str,
+    cfg_token: &str,
+    page: u32,
+    max_age_secs: i64,
+) -> Result<Vec<GhRelease>, GhError> {
+    let slug = slug.trim().trim_matches('/');
+    let url = format!(
+        "https://api.github.com/repos/{slug}/releases?per_page={RELEASES_PER_PAGE}&page={page}"
+    );
+    let body = api_get(&url, cfg_token, max_age_secs)?;
     serde_json::from_str(&body).map_err(|e| GhError::Other(e.to_string()))
 }
 

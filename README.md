@@ -25,12 +25,12 @@ This is not an official larp tool. It is an independent community launcher.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/after-icon-dashboard.png" alt="Dashboard" width="900">
+  <img src="docs/screenshots/en/dashboard.png" alt="Dashboard" width="900">
 </p>
 
-| Build | Settings | Logs and tools |
-| --- | --- | --- |
-| <img src="docs/screenshots/build-tools-card.png" alt="Build view with one-click tool installer"> | <img src="docs/screenshots/after-settings.png" alt="Settings view"> | <img src="docs/screenshots/after-tools.png" alt="Logs and tools view"> |
+| Build | Settings | Logs and tools | Versions |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/en/build.png" alt="Build view with one-click tool installer"> | <img src="docs/screenshots/en/settings.png" alt="Settings view"> | <img src="docs/screenshots/en/tools.png" alt="Logs and tools view"> | <img src="docs/screenshots/en/versions.png" alt="Versions view with release list, notes and rollback"> |
 
 ## Features
 
@@ -41,7 +41,8 @@ This is not an official larp tool. It is an independent community launcher.
 - **Built-in tools.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader-heap (`nv-profile`) checks and applying 1024 / 2048 MB with administrator elevation, `zip-logs`, disk and cache usage, a live session log, an on-disk log viewer, and a `controls.ini` editor.
 - **One-click build tools.** The Build tab detects Git, MSVC C++ Build Tools, the Windows SDK (DXC), and Rust, and can install whatever is missing. Tools that are already present can be reinstalled or repaired, which is useful for testing the installer.
 - **9 UI languages.** English, Türkçe, 中文 (简体), Español, Русский, Français, Polski, Português and Deutsch. The language follows your Windows display language on first run and can be switched instantly from the title bar or Settings. Any text missing from a translation falls back to English.
-- **Self-updating.** On startup the launcher checks the latest [GitHub release](https://github.com/kadiratesdev/larp-launcher/releases), downloads `Larp-Launcher.exe`, verifies its SHA-256 (`Larp-Launcher.exe.sha256`), swaps itself in place and restarts. It never updates while the game, a build or an install is running. Turn it off under Settings > Directories > Updates.
+- **Self-updating.** On startup the launcher checks the latest [GitHub release](https://github.com/kadiratesdev/larp-launcher/releases), downloads `Larp-Launcher.exe`, verifies its SHA-256 (`Larp-Launcher.exe.sha256`), swaps itself in place and restarts. It never updates while the game, a build or an install is running. Turn it off on the Versions screen.
+- **Version management.** The **Versions** tab shows the installed version, whether you are up to date, and the full GitHub release list with rendered release notes. Each release has a **Switch to this version** button for a one-click upgrade or rollback (the download is verified with SHA-256; older releases without a verifiable hash are disabled). Rolling back turns auto-update off so the launcher does not jump straight back. The auto-update switch, **Check for updates** and the update log live here too.
 - **Gentle on the GitHub API.** Results are cached with ETags (304 responses are free), the startup check is skipped when the last one is fresh, branches are fetched only when the picker opens, a token from `GITHUB_TOKEN` / `GH_TOKEN`, `gh auth token` or Settings raises the limit to 5000/h, and a rate limit is waited out instead of retried.
 
 ## Requirements
@@ -62,7 +63,7 @@ The game directory, larp runtime folder, and fixed exe name are set on the Setti
 ## One-click build tools
 
 <p align="center">
-  <img src="docs/screenshots/build-tools-card.png" alt="Build tools card" width="900">
+  <img src="docs/screenshots/en/build.png" alt="Build tools card" width="900">
 </p>
 
 On the **Build** tab, the **Build tools** card checks for Git, MSVC C++ Build Tools, the Windows SDK shader compiler (DXC), and Rust. Use **Install missing tools** to set up whatever is absent. Tick **Reinstall / repair even if already installed**, or use a per-tool **Reinstall / repair** button, to run the same flow when the tools are already present.
@@ -99,7 +100,7 @@ Settings are stored in `%LOCALAPPDATA%\Larp-Launcher\config.json`. The default G
 Larp-Launcher/
 ├── assets/icon/          # App icon and sidebar mark
 ├── assets/fonts/         # Bundled Inter font (OFL)
-├── docs/screenshots/     # README screenshots
+├── docs/screenshots/     # README screenshots (en/ and tr/)
 ├── src/
 │   ├── main.rs           # Window and startup
 │   ├── app.rs            # Application state
