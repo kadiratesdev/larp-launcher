@@ -30,7 +30,7 @@ This is not an official larp tool. It is an independent community launcher.
 
 | Build | Settings | Logs and tools |
 | --- | --- | --- |
-| <img src="docs/screenshots/after-build.png" alt="Build view"> | <img src="docs/screenshots/after-settings.png" alt="Settings view"> | <img src="docs/screenshots/after-tools.png" alt="Logs and tools view"> |
+| <img src="docs/screenshots/build-tools-card.png" alt="Build view with one-click tool installer"> | <img src="docs/screenshots/after-settings.png" alt="Settings view"> | <img src="docs/screenshots/after-tools.png" alt="Logs and tools view"> |
 
 ## Features
 
@@ -39,6 +39,7 @@ This is not an official larp tool. It is an independent community launcher.
 - **Version archive.** Before every new build, the current active binary is verified with SHA-256 and archived. From the sidebar you can switch back to an older version in one click, add a label, pin it, or delete it. Legacy `larp-tr-prev*.exe` backups can be imported as well.
 - **Profiles and parameters.** Console mode (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, skip intro, the performance overlay, display / upscaler / Reflex / HDR10, audio and memory, keyboard-mouse-DualSense settings, and custom `LARP_*` environment variables are all edited in the UI. You can import an existing `launch-mfg.ps1` or `.cmd` file and keep multiple launch profiles. `game-dir.txt` and `options.ini` can also be synced from here.
 - **Built-in tools.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader-heap (`nv-profile`) checks and applying 1024 / 2048 MB with administrator elevation, `zip-logs`, disk and cache usage, a live session log, an on-disk log viewer, and a `controls.ini` editor.
+- **One-click build tools.** The Build tab detects Git, MSVC C++ Build Tools, the Windows SDK (DXC), and Rust, and can install whatever is missing. Tools that are already present can be reinstalled or repaired, which is useful for testing the installer.
 
 ## Requirements
 
@@ -51,7 +52,19 @@ To build larp from source you also need:
 - The **DXC** shader compiler from the Windows SDK
 - **Visual Studio C++ Build Tools** (recommended)
 
+If any of these are missing, the **Build** tab can install them for you. See [One-click build tools](#one-click-build-tools).
+
 The game directory, larp runtime folder, and fixed exe name are set on the Settings screen.
+
+## One-click build tools
+
+<p align="center">
+  <img src="docs/screenshots/build-tools-card.png" alt="Build tools card" width="900">
+</p>
+
+On the **Build** tab, the **Build tools** card checks for Git, MSVC C++ Build Tools, the Windows SDK shader compiler (DXC), and Rust. Use **Install missing tools** to set up whatever is absent. Tick **Reinstall / repair even if already installed**, or use a per-tool **Reinstall / repair** button, to run the same flow when the tools are already present.
+
+Installation prefers `winget` and falls back to official installers if winget is missing. After Rust is installed, the toolchain pinned by the larp repo (currently `1.98.1`) is installed as well. The Visual Studio Build Tools step downloads several gigabytes, asks for administrator permission (UAC), and can take several minutes. Nothing is uninstalled.
 
 ## Installation
 
@@ -93,6 +106,7 @@ Larp-Launcher/
 │   ├── archive.rs        # Version archive and SHA-256
 │   ├── github.rs         # Repo status and commit list
 │   ├── runner.rs         # Game launch and larp tools
+│   ├── installer.rs      # One-click build-tool installer
 │   └── ui/               # Dashboard, build, settings, tools, sidebar
 ├── Cargo.toml
 ├── README.md

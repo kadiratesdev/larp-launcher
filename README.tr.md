@@ -30,7 +30,7 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 
 | Derleme | Parametreler | Loglar ve araçlar |
 | --- | --- | --- |
-| <img src="docs/screenshots/after-build.png" alt="Derleme ekranı"> | <img src="docs/screenshots/after-settings.png" alt="Parametreler ekranı"> | <img src="docs/screenshots/after-tools.png" alt="Loglar ve araçlar ekranı"> |
+| <img src="docs/screenshots/build-tools-card.png" alt="Tek tuşla derleme araçları kartı"> | <img src="docs/screenshots/after-settings.png" alt="Parametreler ekranı"> | <img src="docs/screenshots/after-tools.png" alt="Loglar ve araçlar ekranı"> |
 
 ## Özellikler
 
@@ -39,6 +39,7 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 - **Sürüm arşivi.** Her yeni derlemeden önce mevcut aktif binary SHA-256 ile doğrulanıp arşivlenir. Sol menüden eski bir sürüme tek tıkla dönebilir, etiket ekleyebilir, sabitleyebilir veya silebilirsiniz. Eski `larp-tr-prev*.exe` yedekleri de içeri aktarılabilir.
 - **Profiller ve parametreler.** Konsol modu (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, intro atlama, performans paneli, görüntü / upscaler / Reflex / HDR10, ses ve bellek, klavye-fare-DualSense ayarları ve özel `LARP_*` ortam değişkenleri arayüzden düzenlenir. Mevcut `launch-mfg.ps1` veya `.cmd` dosyasından içe aktarma ve birden fazla başlatma profili desteklenir. `game-dir.txt` ve `options.ini` de buradan senkronize edilebilir.
 - **Yerleşik araçlar.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader heap (`nv-profile`) kontrolü ve yönetici yetkisiyle 1024 / 2048 MB uygulama, `zip-logs`, disk ve önbellek kullanımı, canlı oturum logu, diskteki log görüntüleyici ve `controls.ini` düzenleyici.
+- **Tek tuşla derleme araçları.** Derleme sekmesi Git, MSVC C++ Build Tools, Windows SDK (DXC) ve Rust'ı denetler ve eksik olanları kurabilir. Kurulu araçlar da yeniden kurulup onarılabilir; kurulum akışını denemek için uygundur.
 
 ## Gereksinimler
 
@@ -51,7 +52,19 @@ Kaynaktan larp derlemek için ayrıca şunlar gerekir:
 - Windows SDK içindeki **DXC** shader derleyicisi
 - **Visual Studio C++ Build Tools** (önerilir)
 
+Bunlardan biri eksikse **Derleme** sekmesi sizin yerinize kurabilir. Ayrıntılar için [Tek tuşla derleme araçları](#tek-tuşla-derleme-araçları) bölümüne bakın.
+
 Oyun dizini, larp çalışma klasörü ve sabit exe adı Parametreler ekranından ayarlanır.
+
+## Tek tuşla derleme araçları
+
+<p align="center">
+  <img src="docs/screenshots/build-tools-card.png" alt="Derleme araçları kartı" width="900">
+</p>
+
+**Derleme** sekmesindeki **Derleme araçları** kartı Git, MSVC C++ Build Tools, Windows SDK shader derleyicisi (DXC) ve Rust'ı denetler. **Eksikleri tek tuşla kur** yalnızca eksik olanları kurar. **Kurulu olsa da yeniden kur / onar** kutusunu işaretleyin veya satırdaki **Yeniden kur / onar** düğmesini kullanın; araçlar zaten kuruluysa da aynı akış çalışır.
+
+Kurulum önce `winget` ile yapılır, winget yoksa resmi kurulum dosyalarına geçilir. Rust kurulduktan sonra larp reposunun sabitlediği toolchain (şu anda `1.98.1`) de yüklenir. Visual Studio Build Tools adımı birkaç GB indirir, yönetici izni (UAC) ister ve birkaç dakika sürebilir. Hiçbir şey kaldırılmaz.
 
 ## Kurulum
 
@@ -93,6 +106,7 @@ Larp-Launcher/
 │   ├── archive.rs        # Sürüm arşivi ve SHA-256
 │   ├── github.rs         # Repo durumu ve commit listesi
 │   ├── runner.rs         # Oyun başlatma ve larp araçları
+│   ├── installer.rs      # Tek tuşla derleme aracı kurulumu
 │   └── ui/               # Ana ekran, derleme, parametreler, araçlar, kenar çubuğu
 ├── Cargo.toml
 ├── README.md
