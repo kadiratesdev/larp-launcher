@@ -673,10 +673,12 @@ impl LauncherConfig {
             env.insert("LARP_MFG_UNLOCKER".to_string(), "1".to_string());
         }
         if !l.mfg_unlocker_dll.trim().is_empty() {
-            env.insert(
-                "LARP_MFG_UNLOCKER_DLL".to_string(),
-                l.mfg_unlocker_dll.trim().to_string(),
-            );
+            let custom = l.mfg_unlocker_dll.trim();
+            // Only forward a custom DLL path if it exists or no standard bin\mfg\winmm.dll is installed;
+            // otherwise a stale custom path would stop Larp from finding the auto-installed bin\mfg\winmm.dll.
+            if Path::new(custom).is_file() || !p.bin_dir().join("mfg").join("winmm.dll").is_file() {
+                env.insert("LARP_MFG_UNLOCKER_DLL".to_string(), custom.to_string());
+            }
         }
         if !l.fg_backend.trim().is_empty() && !l.fg_backend.eq_ignore_ascii_case("auto") {
             env.insert("LARP_FG_BACKEND".to_string(), l.fg_backend.trim().to_string());

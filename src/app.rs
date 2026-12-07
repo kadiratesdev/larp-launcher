@@ -98,6 +98,7 @@ pub struct LarpLauncherApp {
     pub toolchain_checked: bool,
     pub tools: crate::installer::InstallerState,
     pub patch: crate::patch::PatchUi,
+    pub deps: crate::deps::DepsUi,
 
     // Build state
     pub build_phase: BuildPhase,
@@ -214,6 +215,7 @@ impl LarpLauncherApp {
             toolchain_checked: false,
             tools: crate::installer::InstallerState::new(),
             patch: crate::patch::PatchUi::new(),
+            deps: crate::deps::DepsUi::new(),
 
             build_phase: BuildPhase::Idle,
             build_progress: 0.0,
@@ -253,6 +255,17 @@ impl LarpLauncherApp {
         app.offline = app.capture_bmp_path.is_some()
             || std::env::vars().any(|(k, _)| k.starts_with("LARP_CAPTURE_"));
         crate::github::set_offline(app.offline);
+        if app.capture_bmp_path.is_some()
+            && std::env::var("LARP_CAPTURE_DEPS_MODAL").ok().as_deref() == Some("1")
+        {
+            let missing = crate::deps::required_missing(&app.config);
+            if !missing.is_empty() {
+                app.deps.launch_prompt = Some(crate::deps::PendingLaunchPrompt {
+                    preload_only: false,
+                    missing,
+                });
+            }
+        }
         updater::cleanup_old();
 
         app.refresh_toolchain();
@@ -524,7 +537,10 @@ impl LarpLauncherApp {
 
     /// True when nothing that must not be interrupted is running.
     pub fn is_idle(&self) -> bool {
-        !self.is_game_running() && !self.is_building() && !self.tools.running
+        !self.is_game_running()
+            && !self.is_building()
+            && !self.tools.running
+            && !self.deps.running
     }
 
     pub fn refresh_toolchain(&mut self) {
@@ -603,8 +619,45 @@ impl LarpLauncherApp {
         }
     }
 
+    /// Start installing missing runtime components (Streamline, MFG Unlocker, D3D12, DLSS, FSR).
+    pub fn start_deps_install(
+        &mut self,
+        deps: Vec<crate::deps::RuntimeDep>,
+        auto_launch_after: Option<bool>,
+    ) {
+        if self.is_game_running() || self.is_building() || self.deps.running {
+            return;
+        }
+        self.deps
+            .start_install(deps, self.config.clone(), auto_launch_after);
+    }
+
+    /// Check required runtime dependencies (Streamline, MFG Unlocker, D3D12, etc.) before launch.
+    /// If anything required by active launch switches is missing, prompt to auto-install & launch.
     pub fn launch_game(&mut self, preload_only: bool) {
-        if self.is_game_running() || self.is_building() {
+        if self.is_game_running() || self.is_building() || self.deps.running {
+            return;
+        }
+        // Only prompt for runtime DLLs when the core exe & game exist; otherwise let spawn_game
+        // report the clear missing-exe/game-dir error directly.
+        if self.config.paths.active_exe_path().is_file()
+            && self.config.paths.game_exe_path().is_file()
+        {
+            let missing = crate::deps::required_missing(&self.config);
+            if !missing.is_empty() {
+                self.deps.launch_prompt = Some(crate::deps::PendingLaunchPrompt {
+                    preload_only,
+                    missing,
+                });
+                return;
+            }
+        }
+        self.launch_game_now(preload_only);
+    }
+
+    /// Spawn the game process immediately without prompting for missing runtime dependencies.
+    pub fn launch_game_now(&mut self, preload_only: bool) {
+        if self.is_game_running() || self.is_building() || self.deps.running {
             return;
         }
         self.game_logs.clear();
@@ -786,6 +839,18 @@ impl LarpLauncherApp {
             self.push_toast(msg, is_err);
         }
 
+        // 1d. Runtime dependencies (Streamline / MFG Unlocker / D3D12 / DLSS / FSR) installer
+        let deps_res = self.deps.poll();
+        if let Some((msg, is_err)) = deps_res.toast {
+            self.push_toast(msg, is_err);
+        }
+        if deps_res.finished {
+            self.refresh_disk_stats();
+        }
+        if let Some(preload_only) = deps_res.auto_launch {
+            self.launch_game_now(preload_only);
+        }
+
         // 2. Toolchain receiver
         if let Some(ref rx) = self.toolchain_rx {
             if let Ok(report) = rx.try_recv() {
@@ -938,6 +1003,7 @@ impl LarpLauncherApp {
             || self.checking_github
             || self.tools.running
             || self.patch.working()
+            || self.deps.running
             || self.computing_disk_stats
             || self.toast.is_some()
         {
@@ -1105,6 +1171,9 @@ impl eframe::App for LarpLauncherApp {
                     }
                 });
             });
+
+        // Pre-launch missing runtime components modal (Streamline / MFG / D3D12)
+        crate::ui::deps_ui::show_missing_deps_modal(self, ctx);
 
         // Floating toast notifications
         self.show_toast_overlay(ctx);

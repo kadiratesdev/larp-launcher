@@ -40,6 +40,7 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 - **Profiller ve parametreler.** Konsol modu (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, intro atlama, performans paneli, görüntü / upscaler / Reflex / HDR10, ses ve bellek, klavye-fare-DualSense ayarları ve özel `LARP_*` ortam değişkenleri arayüzden düzenlenir. Mevcut `launch-mfg.ps1` veya `.cmd` dosyasından içe aktarma ve birden fazla başlatma profili desteklenir. `game-dir.txt` ve `options.ini` de buradan senkronize edilebilir.
 - **Yerleşik araçlar.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader heap (`nv-profile`) kontrolü ve yönetici yetkisiyle 1024 / 2048 MB uygulama, `zip-logs`, disk ve önbellek kullanımı, canlı oturum logu, diskteki log görüntüleyici ve `controls.ini` düzenleyici.
 - **Tek tuşla derleme araçları.** Derleme sekmesi Git, MSVC C++ Build Tools, Windows SDK (DXC) ve Rust'ı denetler ve eksik olanları kurabilir. Kurulu araçlar da yeniden kurulup onarılabilir; kurulum akışını denemek için uygundur.
+- **Otomatik çalışma zamanı bileşen kurucusu.** Oyunu başlatmadan önce çalışma klasöründe (`<Larp>\bin\`) seçili ayarlarınızın gerektirdiği **NVIDIA Streamline FG**, **MFG Unlocker** (`bin\mfg\winmm.dll`), **D3D12 Agility SDK ve VC++ Runtime**, **DLSS** ve **FSR** DLL'leri denetlenir. Eksik varsa açılan pencereden tek tıkla **Otomatik kur ve başlat** diyebilirsiniz: resmî GitHub sürümlerinden seçici HTTP Range indirmesi (276 MB yerine Streamline için yalnızca ~5–6 MB), CRC-32 / SHA-256 doğrulama ve atomik kurulum yapılır; Türkçe yamanın `bin\winmm.dll` dosyasına dokunulmaz. Tüm bileşenleri **Loglar ve araçlar → Araçlar ve disk** kartından da yönetebilirsiniz.
 - **Türkçe yama kurucusu (zipi siz seçersiniz).** **Loglar ve araçlar → Türkçe yama**, **Derleme** ekranındaki hızlı çubuk ve **Parametreler → Görüntü ve MFG** üzerinden Sirius Çeviri Türkçe yamasını indirip zipi seçtiğinizde `winmm.dll` ve `siriusceviri.com.bin` dosyaları `bin\` içine otomatik kurulur ve `LARP_HOST_NAME=victory.exe` açılır. Bkz. [Türkçe yama](#türkçe-yama-sirius-çeviri).
 - **9 arayüz dili.** English, Türkçe, 中文 (简体), Español, Русский, Français, Polski, Português ve Deutsch. İlk açılışta Windows ekran dilini izler, başlık çubuğundan veya Parametreler'den anında değiştirilir. Çevirisi eksik metinler İngilizce görünür.
 - **Kendini güncelleme.** Açılışta son [GitHub release](https://github.com/kadiratesdev/larp-launcher/releases) denetlenir, `Larp-Launcher.exe` indirilir, SHA-256 (`Larp-Launcher.exe.sha256`) doğrulanır, exe yerinde değiştirilir ve uygulama yeniden başlar. Oyun, derleme veya kurulum sürerken güncelleme yapılmaz. Sürümler ekranından kapatılabilir.
@@ -130,6 +131,7 @@ Larp-Launcher/
 │   ├── github.rs         # Repo durumu ve commit listesi
 │   ├── runner.rs         # Oyun başlatma ve larp araçları
 │   ├── installer.rs      # Tek tuşla derleme aracı kurulumu
+│   ├── deps.rs           # Çalışma zamanı DLL denetleyicisi ve seçici HTTP Range kurucusu
 │   ├── patch.rs          # Türkçe yama kurucusu (kullanıcının zipi)
 │   └── ui/               # Ana ekran, derleme, parametreler, araçlar, kenar çubuğu
 ├── Cargo.toml

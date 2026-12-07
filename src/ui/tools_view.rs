@@ -74,6 +74,11 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 }
 
 fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    // 0. Runtime dependencies (Streamline, MFG Unlocker, D3D12 Agility, DLSS, FSR)
+    crate::ui::deps_ui::show_deps_card(app, ui);
+
+    ui.add_space(10.0);
+
     // 1. Built-in larp CLI utilities
     card(ui, Some(pal::PINK), |ui| {
         ui.label(

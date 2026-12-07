@@ -4,6 +4,7 @@ mod app;
 mod archive;
 mod builder;
 mod config;
+mod deps;
 mod github;
 mod i18n;
 mod installer;

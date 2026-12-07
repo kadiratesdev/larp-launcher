@@ -80,7 +80,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         app.stop_game();
                     }
                 } else {
-                    let can_play = !is_building;
+                    let can_play = !is_building && !app.deps.running;
                     let sub = tf!("{0} • {1} FPS • {2}", app.config.launch.console_mode.short_label(), app.config.launch.frame_rate, if app.config.launch.mfg_unlocker {
                             "MFG"
                         } else {
@@ -153,7 +153,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     Vec2::new(secondary_w, 56.0),
                     pal::TEXT_SECONDARY,
                     VectorIcon::Bolt,
-                    !is_running && !is_building,
+                    !is_running && !is_building && !app.deps.running,
                 )
                 .on_hover_text(
                     tr("LARP_PRELOAD=1 ile shader/pipeline önbelleğini önceden derleyip çıkar."),
@@ -211,11 +211,20 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 });
             }
 
+            if app.deps.running {
+                ui.add_space(10.0);
+                crate::ui::deps_ui::show_deps_progress_banner(app, ui);
+            }
+
             ui.add_space(12.0);
 
             // 3. Two-column main content with crisp 12px gutter and full-width cards
             let avail_w = ui.available_width();
-            let header_used = if is_building { 276.0 } else { 204.0 };
+            let header_used = if is_building || app.deps.running {
+                276.0
+            } else {
+                204.0
+            };
             let col_h = (panel_h - header_used).max(420.0);
             let col_gap = 12.0;
             if avail_w >= 720.0 {
@@ -409,12 +418,16 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
 
         ui.add_space(8.0);
 
-        // Directory & Runtime Readiness Strip
+        // Directory & Runtime Readiness Strip (real DLL checks for Streamline / MFG / D3D12)
         let larp_ok = app.config.paths.larp_path().is_dir();
         let game_ok = app.config.paths.game_exe_path().is_file();
         let exe_ok = app.config.paths.active_exe_path().is_file();
         let shader_ok = app.config.paths.resolved_shader_replace_dir().is_dir();
-        let sl_ok = app.config.paths.resolved_streamline_dir().is_dir();
+        let sl_chk = crate::deps::check_dep(crate::deps::RuntimeDep::Streamline, &app.config);
+        let mfg_chk = crate::deps::check_dep(crate::deps::RuntimeDep::MfgUnlocker, &app.config);
+        let d3d_chk = crate::deps::check_dep(crate::deps::RuntimeDep::CoreRuntime, &app.config);
+        let req_missing = crate::deps::required_missing(&app.config);
+        let mut quick_install_missing = false;
 
         ui.horizontal_wrapped(|ui| {
             status_pill(
@@ -443,10 +456,56 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
             );
             status_pill(
                 ui,
-                if sl_ok { tr("Streamline OK") } else { tr("Streamline yok") },
-                if sl_ok { pal::SUCCESS } else { pal::TEXT_MUTED },
+                if sl_chk.installed {
+                    tr("Streamline OK")
+                } else if sl_chk.required_by_config {
+                    tr("Streamline eksik")
+                } else {
+                    tr("Streamline yok")
+                },
+                if sl_chk.installed {
+                    pal::SUCCESS
+                } else if sl_chk.required_by_config {
+                    pal::GOLD
+                } else {
+                    pal::TEXT_MUTED
+                },
             );
+            if mfg_chk.required_by_config || mfg_chk.installed {
+                status_pill(
+                    ui,
+                    if mfg_chk.installed {
+                        tr("MFG OK")
+                    } else {
+                        tr("MFG eksik")
+                    },
+                    if mfg_chk.installed { pal::SUCCESS } else { pal::GOLD },
+                );
+            }
+            if !d3d_chk.installed && d3d_chk.required_by_config {
+                status_pill(ui, tr("D3D12 eksik"), pal::GOLD);
+            }
+            if !req_missing.is_empty() && !app.deps.running && !app.is_game_running() && !app.is_building() {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(tr("Eksikleri kur"))
+                                .font(bold_font(11.0))
+                                .color(pal::CYAN),
+                        )
+                        .small(),
+                    )
+                    .on_hover_text(tr("Eksik Streamline / MFG / D3D12 bileşenlerini otomatik indirip kurar."))
+                    .clicked()
+                {
+                    quick_install_missing = true;
+                }
+            }
         });
+        if quick_install_missing {
+            let ids = req_missing.into_iter().map(|c| c.dep).collect();
+            app.start_deps_install(ids, None);
+        }
     });
 
     ui.add_space(10.0);
