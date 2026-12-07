@@ -115,6 +115,7 @@ pub enum ModKind {
     MfgUnlocker,
     ViceHook,
     WorldSmith,
+    OptiScaler,
     Other,
 }
 
@@ -125,6 +126,7 @@ impl ModKind {
             ModKind::MfgUnlocker => "MFG Unlocker",
             ModKind::ViceHook => tr("ViceHook (.asi yükleyici)"),
             ModKind::WorldSmith => "World Smith Trainer",
+            ModKind::OptiScaler => "OptiScaler",
             ModKind::Other => tr("DLL/ASI modu"),
         }
     }
@@ -143,6 +145,7 @@ pub fn classify(name: &str, size: u64, path: Option<&Path>) -> ModKind {
         "mfgunlocker.dll" => ModKind::MfgUnlocker,
         "vicehook.dll" => ModKind::ViceHook,
         "worldsmith.dll" => ModKind::WorldSmith,
+        "optiscaler.dll" | "optiscaler.asi" => ModKind::OptiScaler,
         _ => ModKind::Other,
     }
 }

@@ -14,6 +14,7 @@ mod runner;
 mod winchrome;
 mod theme;
 mod trainer;
+mod optiscaler;
 mod updater;
 mod ui;
 

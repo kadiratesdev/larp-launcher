@@ -102,6 +102,7 @@ pub struct LarpLauncherApp {
     pub deps: crate::deps::DepsUi,
     pub mods: crate::mods::ModsUi,
     pub trainer: crate::trainer::TrainerUi,
+    pub optiscaler: crate::optiscaler::OptiUi,
 
     // Build state
     pub build_phase: BuildPhase,
@@ -222,6 +223,7 @@ impl LarpLauncherApp {
             deps: crate::deps::DepsUi::new(),
             mods: crate::mods::ModsUi::default(),
             trainer: crate::trainer::TrainerUi::default(),
+            optiscaler: crate::optiscaler::OptiUi::default(),
 
             build_phase: BuildPhase::Idle,
             build_progress: 0.0,
@@ -851,6 +853,10 @@ impl LarpLauncherApp {
             self.patch.scanned_dir.clear();
         }
         if let Some((msg, is_err)) = self.trainer.poll(&self.config.paths) {
+            self.push_toast(msg, is_err);
+            self.mods.dirty = true;
+        }
+        if let Some((msg, is_err)) = self.optiscaler.poll(&self.config.paths, self.config.launch.no_mods) {
             self.push_toast(msg, is_err);
             self.mods.dirty = true;
         }

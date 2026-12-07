@@ -227,6 +227,9 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ui.add_space(10.0);
             trainer_card(app, ui);
 
+            ui.add_space(10.0);
+            optiscaler_card(app, ui);
+
             if !report.other_dirs.is_empty() {
                 ui.add_space(10.0);
                 card(ui, None, |ui| {
@@ -448,6 +451,127 @@ fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         Some(T::Disable) => app.trainer.start_disable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
         Some(T::Enable) => app.trainer.start_enable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
         Some(T::Check) => app.trainer.check(app.config.github_token.clone()),
+        None => {}
+    }
+}
+
+/// OptiScaler card: one-click install from the official GitHub release into mods\optiscaler.dll.
+fn optiscaler_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    use crate::optiscaler;
+    app.optiscaler.ensure_checked(app.config.github_token.clone());
+    let st = app.optiscaler.status.clone();
+    let latest = app.optiscaler.latest.clone();
+    let up_to_date = optiscaler::is_latest(&st, latest.as_ref());
+    let blocked = app.is_game_running() || app.is_building();
+    let conflict = !st.others.is_empty();
+    let can = !blocked && !app.optiscaler.busy && !conflict;
+
+    enum T {
+        Install,
+        Disable,
+        Enable,
+        Check,
+    }
+    let mut act: Option<T> = None;
+
+    card(ui, Some(pal::PINK), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            title(ui, "OptiScaler");
+            if st.active {
+                match up_to_date {
+                    Some(true) => status_pill(ui, tr("Kurulu · güncel"), pal::MINT),
+                    Some(false) => status_pill(ui, tr("Kurulu · güncelleme var"), pal::GOLD),
+                    None => status_pill(ui, tr("Kurulu"), pal::MINT),
+                }
+            } else if !st.disabled.is_empty() {
+                status_pill(ui, tr("Devre dışı (mods\\disabled)"), pal::TEXT_SECONDARY);
+            } else {
+                status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
+            }
+            if let Some(t) = &st.installed_tag {
+                status_pill(ui, t, pal::TEXT_SECONDARY);
+            }
+        });
+        ui.add_space(4.0);
+        muted(
+            ui,
+            tr("Oyunun upscaler çağrılarını yakalayıp başka bir upscaler'a (XeSS, FSR 3/4, DLSS) yönlendiren ara katman; deneysel kare üretimi (OptiFG) de sunar. Menüsü oyunda Insert ile açılır. Resmî GitHub sürümünden (.7z) indirilir, SHA-256 ile doğrulanır ve mods\\optiscaler.dll olarak konur; larp açılışta kendisi yükler."),
+        );
+        muted(
+            ui,
+            tr("Kütüphaneleri mods\\optiscaler\\ alt klasörüne gider (oyun alt klasörleri yüklemez), ayarı mods\\OptiScaler.ini. Türkçe yama ve MFG Unlocker'ın winmm.dll'i ile çakışmaz. RTX 30'da beklenen kazanç sınırlıdır: DLSS zaten yerel çalışır; asıl kullanım XeSS/FSR denemek ve kare üretimi. larp ile oyun içinde denenmedi."),
+        );
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            let ver = latest.as_ref().map(|r| r.tag.clone());
+            if st.active {
+                if up_to_date == Some(false) {
+                    let label = ver.as_ref().map(|v| tf!("Güncelle ({0})", v)).unwrap_or_else(|| tr("Güncelle").to_string());
+                    if ui.add_enabled(can, egui::Button::new(label)).clicked() {
+                        act = Some(T::Install);
+                    }
+                }
+                if ui.add_enabled(!blocked && !app.optiscaler.busy, egui::Button::new(tr("Kaldır (devre dışı bırak)"))).clicked() {
+                    act = Some(T::Disable);
+                }
+            } else {
+                if !st.disabled.is_empty()
+                    && ui.add_enabled(can, egui::Button::new(tr("Etkinleştir"))).clicked()
+                {
+                    act = Some(T::Enable);
+                }
+                let label = ver.as_ref().map(|v| tf!("Kur ({0})", v)).unwrap_or_else(|| tr("Kur").to_string());
+                if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
+                    act = Some(T::Install);
+                }
+            }
+            if ui.add_enabled(!app.optiscaler.checking, egui::Button::new(tr("Güncellemeyi denetle"))).clicked() {
+                act = Some(T::Check);
+            }
+            if ui.button("GitHub").clicked() {
+                let _ = open::that(optiscaler::PAGE);
+            }
+        });
+        ui.add_space(4.0);
+        if app.optiscaler.checking {
+            muted(ui, tr("En yeni sürüm sorgulanıyor…"));
+        } else if let Some(r) = &latest {
+            muted(ui, tf!("En yeni sürüm: {0}", r.tag));
+        } else if let Some(e) = &app.optiscaler.latest_error {
+            muted(ui, tf!("Sürüm bilgisi alınamadı: {0}", e));
+        }
+        for o in &st.others {
+            ui.add(egui::Label::new(egui::RichText::new(tf!("Başka bir OptiScaler kopyası var: {0}. İki kopya çakışır; kurulum kapalı.", o.display())).font(body_font(12.0)).color(pal::GOLD)).wrap());
+        }
+        if st.active && st.no_mods {
+            muted(ui, tr("LARP_NO_MODS=1 açık: oyun mods klasöründeki OptiScaler'ı yüklemez."));
+        }
+        if st.active && !st.libs_present {
+            muted(ui, tr("mods\\optiscaler\\ kütüphaneleri eksik; Kur/Güncelle ile yeniden yerleştirin."));
+        }
+        if blocked {
+            muted(ui, tr("Oyun veya derleme çalışırken OptiScaler kurulamaz ve kaldırılamaz."));
+        }
+        if app.optiscaler.busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                muted(ui, tr("Çalışıyor…"));
+            });
+        }
+        for (is_err, line) in &app.optiscaler.log {
+            ui.add(egui::Label::new(egui::RichText::new(line).font(body_font(12.0)).color(if *is_err { pal::DANGER } else { pal::TEXT_BODY })).wrap());
+        }
+    });
+
+    match act {
+        Some(T::Install) => {
+            if let Some(r) = latest {
+                app.optiscaler.start_install(app.config.paths.clone(), r, app.config.paths.active_exe_name.clone());
+            }
+        }
+        Some(T::Disable) => app.optiscaler.start_disable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Enable) => app.optiscaler.start_enable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Check) => app.optiscaler.check(app.config.github_token.clone()),
         None => {}
     }
 }
