@@ -25,7 +25,7 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
 
             // 2. Navigation
             let updates_ahead = app.commits_ahead();
-            let nav_items: [(NavTab, &str, VectorIcon, Option<String>); 5] = [
+            let nav_items: [(NavTab, &str, VectorIcon, Option<String>); 6] = [
                 (NavTab::Dashboard, tr("Ana ekran"), VectorIcon::Play, None),
                 (
                     NavTab::Build,
@@ -36,6 +36,17 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                         .map(|n| format!("+{n}")),
                 ),
                 (NavTab::Settings, tr("Parametreler"), VectorIcon::Sliders, None),
+                (
+                    NavTab::Mods,
+                    tr("Modlar"),
+                    VectorIcon::Folder,
+                    app.mods
+                        .report
+                        .as_ref()
+                        .map(|r| r.active_count())
+                        .filter(|&n| n > 0)
+                        .map(|n| n.to_string()),
+                ),
                 (NavTab::Tools, tr("Loglar ve araçlar"), VectorIcon::Terminal, None),
                 (
                     NavTab::Versions,

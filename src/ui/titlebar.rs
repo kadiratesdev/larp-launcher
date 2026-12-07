@@ -58,6 +58,7 @@ pub fn show_titlebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                 NavTab::Dashboard => tr("Ana ekran"),
                 NavTab::Build => tr("Derleme"),
                 NavTab::Settings => tr("Parametreler"),
+                NavTab::Mods => tr("Modlar"),
                 NavTab::Tools => tr("Loglar ve araçlar"),
                 NavTab::Versions => tr("Sürümler"),
             };

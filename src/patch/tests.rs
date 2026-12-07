@@ -327,3 +327,21 @@ fn pick_and_install_auto_installs_and_sets_host_name() {
     assert!(res.config_changed);
     assert!(res.toast.as_ref().is_some_and(|(_, is_err)| !*is_err));
 }
+
+#[test]
+fn fresh_install_into_a_new_mods_folder_leaves_bin_alone() {
+    let e = env("mods");
+    let (z, dll, data) = fake_zip(&e);
+    let mods = e.root.join("mods");
+    assert!(!mods.exists());
+    assert!(scan(&mods).bin_dir_ok, "a not-yet-created mods\\ beside bin\\ is a valid target");
+    let out = install(&Source::Zip(z), &mods, &e.state, NOEXE);
+    assert!(out.ok && out.changed, "{:?}", out.lines);
+    assert_eq!(sha_file(&mods.join(PATCH_DLL)).unwrap(), sha(&dll));
+    assert_eq!(sha_file(&mods.join(PATCH_BIN)).unwrap(), sha(&data));
+    assert!(!e.bin.join(PATCH_DLL).exists() && !e.bin.join(PATCH_BIN).exists());
+    assert!(out.lines.iter().any(|l| l.text.starts_with("mods\\winmm.dll")), "{:?}", out.lines);
+    let out = remove(&mods, &e.state, NOEXE);
+    assert!(out.ok && out.changed, "{:?}", out.lines);
+    assert!(!mods.join(PATCH_DLL).exists());
+}

@@ -672,12 +672,22 @@ impl LauncherConfig {
         if l.mfg_unlocker {
             env.insert("LARP_MFG_UNLOCKER".to_string(), "1".to_string());
         }
+        if l.mfg_unlocker && l.mfg_unlocker_dll.trim().is_empty() {
+            // An unlocker installed into mods\mfg\ (larp does not search there by itself).
+            if let Some(dll) = crate::mods::mfg_env_path(p) {
+                env.insert("LARP_MFG_UNLOCKER_DLL".to_string(), dll.to_string_lossy().to_string());
+            }
+        }
         if !l.mfg_unlocker_dll.trim().is_empty() {
             let custom = l.mfg_unlocker_dll.trim();
             // Only forward a custom DLL path if it exists or no standard bin\mfg\winmm.dll is installed;
             // otherwise a stale custom path would stop Larp from finding the auto-installed bin\mfg\winmm.dll.
             if Path::new(custom).is_file() || !p.bin_dir().join("mfg").join("winmm.dll").is_file() {
                 env.insert("LARP_MFG_UNLOCKER_DLL".to_string(), custom.to_string());
+            } else if l.mfg_unlocker {
+                if let Some(dll) = crate::mods::mfg_env_path(p) {
+                    env.insert("LARP_MFG_UNLOCKER_DLL".to_string(), dll.to_string_lossy().to_string());
+                }
             }
         }
         if !l.fg_backend.trim().is_empty() && !l.fg_backend.eq_ignore_ascii_case("auto") {
@@ -1231,6 +1241,30 @@ mod tests {
         assert!(args.contains(&"--console".to_string()));
         assert!(args.contains(&"series-s".to_string()));
         assert!(args.contains(&"-skipToIIS".to_string()));
+    }
+
+    #[test]
+    fn mfg_in_mods_mfg_is_passed_as_dll_path() {
+        let root = std::env::temp_dir().join(format!("larp-cfg-mfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::create_dir_all(root.join("mods").join("mfg")).unwrap();
+        fs::write(root.join("mods").join("mfg").join("winmm.dll"), b"mfg").unwrap();
+        let mut cfg = LauncherConfig::default();
+        cfg.paths.larp_dir = root.to_string_lossy().to_string();
+        cfg.launch.mfg_unlocker = true;
+        cfg.launch.mfg_unlocker_dll.clear();
+        let want = root.join("mods").join("mfg").join("winmm.dll").to_string_lossy().to_string();
+        assert_eq!(cfg.build_env_map(false).get("LARP_MFG_UNLOCKER_DLL"), Some(&want));
+        // MFG off: nothing is forced on.
+        cfg.launch.mfg_unlocker = false;
+        assert!(cfg.build_env_map(false).get("LARP_MFG_UNLOCKER_DLL").is_none());
+        // An unlocker larp finds itself (bin\mfg) wins; no env var needed.
+        cfg.launch.mfg_unlocker = true;
+        fs::create_dir_all(root.join("bin").join("mfg")).unwrap();
+        fs::write(root.join("bin").join("mfg").join("winmm.dll"), b"mfg").unwrap();
+        assert!(cfg.build_env_map(false).get("LARP_MFG_UNLOCKER_DLL").is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

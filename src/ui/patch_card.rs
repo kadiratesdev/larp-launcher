@@ -32,10 +32,10 @@ fn muted(ui: &mut Ui, text: &str) {
     );
 }
 
-fn file_row(ui: &mut Ui, name: &str, st: &patch::FileStatus, is_dll: bool, mfg: bool) {
+fn file_row(ui: &mut Ui, dir_label: &str, name: &str, st: &patch::FileStatus, is_dll: bool, mfg: bool) {
     ui.horizontal(|ui| {
         ui.label(
-            egui::RichText::new(format!("bin\\{name}"))
+            egui::RichText::new(format!("{dir_label}\\{name}"))
                 .font(mono_font(12.0))
                 .color(pal::TEXT_BODY),
         );
@@ -103,7 +103,9 @@ fn pick_zip_source() -> Option<Result<Source, String>> {
 }
 
 pub fn show_patch_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
-    let bin_dir = app.config.paths.bin_dir();
+    // New installs go to <larp>\mods\ (larp loads it there); an existing bin\ install stays put.
+    let bin_dir = crate::mods::patch_dir(&app.config.paths);
+    let dir_label = bin_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let blocked = app.is_game_running() || app.is_building();
     let busy = app.patch.busy;
     let status = app.patch.status.clone();
@@ -140,7 +142,7 @@ pub fn show_patch_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.add_space(4.0);
         muted(
             ui,
-            tr("1) Google Drive linkinden Türkçe yama zipini indirin. 2) 'Zip seç ve otomatik kur' ile seçin; launcher winmm.dll ve siriusceviri.com.bin dosyalarını bin klasörüne kurar ve LARP_HOST_NAME=victory.exe ayarını açar."),
+            tr("1) Google Drive linkinden Türkçe yama zipini indirin. 2) 'Zip seç ve otomatik kur' ile seçin; launcher winmm.dll ve siriusceviri.com.bin dosyalarını mods klasörüne kurar ve LARP_HOST_NAME=victory.exe ayarını açar."),
         );
         ui.add_space(10.0);
 
@@ -172,7 +174,7 @@ pub fn show_patch_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 VectorIcon::Folder,
                 !busy,
             )
-            .on_hover_text(tr("İndirdiğiniz yama zipini seçtiğiniz anda bin klasörüne otomatik kurulur."))
+            .on_hover_text(tr("İndirdiğiniz yama zipini seçtiğiniz anda mods klasörüne otomatik kurulur."))
             .clicked()
             {
                 if let Some(res) = pick_zip_source() {
@@ -242,13 +244,13 @@ pub fn show_patch_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         // Installed files
         if let Some(st) = &status {
             if st.bin_dir_ok {
-                file_row(ui, patch::PATCH_DLL, &st.dll, true, st.dll_is_mfg());
+                file_row(ui, &dir_label, patch::PATCH_DLL, &st.dll, true, st.dll_is_mfg());
                 ui.add_space(2.0);
-                file_row(ui, patch::PATCH_BIN, &st.bin, false, false);
+                file_row(ui, &dir_label, patch::PATCH_BIN, &st.bin, false, false);
                 if st.backups > 0 {
                     ui.add_space(2.0);
                     ui.label(
-                        egui::RichText::new(tf!("Yedekler: bin\\patch-backup ({0})", st.backups))
+                        egui::RichText::new(tf!("Yedekler: {1}\\patch-backup ({0})", st.backups, dir_label))
                             .font(body_font(11.0))
                             .color(pal::TEXT_MUTED),
                     );
@@ -454,7 +456,7 @@ pub fn show_patch_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
 /// Build-tab Turkish patch banner: shows source compatibility (`Yama uyumlu kaynak`),
 /// direct Google Drive download link, and one-click zip pick + auto-install right on the Build screen.
 pub fn show_build_warning(app: &mut LarpLauncherApp, ui: &mut Ui) {
-    let bin_dir = app.config.paths.bin_dir();
+    let bin_dir = crate::mods::patch_dir(&app.config.paths);
     let blocked = app.is_game_running() || app.is_building();
     let busy = app.patch.busy;
     let status = app.patch.status.clone();

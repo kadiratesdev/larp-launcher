@@ -8,6 +8,7 @@ mod deps;
 mod github;
 mod i18n;
 mod installer;
+mod mods;
 mod patch;
 mod runner;
 mod winchrome;

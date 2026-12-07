@@ -32,6 +32,7 @@ pub enum NavTab {
     Dashboard,
     Build,
     Settings,
+    Mods,
     Tools,
     Versions,
 }
@@ -99,6 +100,7 @@ pub struct LarpLauncherApp {
     pub tools: crate::installer::InstallerState,
     pub patch: crate::patch::PatchUi,
     pub deps: crate::deps::DepsUi,
+    pub mods: crate::mods::ModsUi,
 
     // Build state
     pub build_phase: BuildPhase,
@@ -170,6 +172,7 @@ impl LarpLauncherApp {
                 "build" => NavTab::Build,
                 "settings" => NavTab::Settings,
                 "tools" => NavTab::Tools,
+                "mods" => NavTab::Mods,
                 "versions" => NavTab::Versions,
                 _ => NavTab::Dashboard,
             },
@@ -216,6 +219,7 @@ impl LarpLauncherApp {
             tools: crate::installer::InstallerState::new(),
             patch: crate::patch::PatchUi::new(),
             deps: crate::deps::DepsUi::new(),
+            mods: crate::mods::ModsUi::default(),
 
             build_phase: BuildPhase::Idle,
             build_progress: 0.0,
@@ -829,7 +833,7 @@ impl LarpLauncherApp {
         self.poll_update(ctx);
 
         // 1c. Turkish patch: keep the bin\ status fresh and drain finished jobs
-        let patch_bin = self.config.paths.bin_dir();
+        let patch_bin = crate::mods::patch_dir(&self.config.paths);
         self.patch.ensure_scanned(patch_bin);
         let patch_res = self.patch.poll(&mut self.config);
         if patch_res.config_changed {
@@ -837,6 +841,15 @@ impl LarpLauncherApp {
         }
         if let Some((msg, is_err)) = patch_res.toast {
             self.push_toast(msg, is_err);
+        }
+
+        // 1c2. Mods folder jobs (install / move the patch into mods\)
+        if let Some((msg, is_err)) = self.mods.poll() {
+            self.push_toast(msg, is_err);
+            self.patch.scanned_dir.clear();
+        }
+        if self.mods.report.is_none() || (self.mods.dirty && !self.mods.busy) {
+            self.mods.refresh(&self.config.paths, self.config.launch.no_mods);
         }
 
         // 1d. Runtime dependencies (Streamline / MFG Unlocker / D3D12 / DLSS / FSR) installer
@@ -1166,6 +1179,7 @@ impl eframe::App for LarpLauncherApp {
                         NavTab::Dashboard => dashboard::show_dashboard(self, ui),
                         NavTab::Build => build_view::show_build_view(self, ui),
                         NavTab::Settings => settings_view::show_settings_view(self, ui),
+                        NavTab::Mods => crate::ui::mods_view::show_mods_view(self, ui),
                         NavTab::Tools => tools_view::show_tools_view(self, ui),
                         NavTab::Versions => crate::ui::versions_view::show_versions_view(self, ui),
                     }

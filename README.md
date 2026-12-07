@@ -82,13 +82,22 @@ The Turkish patch is made by [Sirius Çeviri](https://siriusceviri.com/threads/g
 
 1. Click **Download Turkish patch** to download the zip from the link.
 2. Click **Pick zip & auto-install** (or pick a folder / the two loose files). The file dialog opens in your Downloads folder. The zip is read in place, nothing is extracted, and both payload files are hashed (a match with the known package shows **Official package verified**; anything else is accepted with a warning).
-3. The launcher automatically copies only `winmm.dll` and `siriusceviri.com.bin` into `<Larp>\bin\` (temp file + rename) and enables `LARP_HOST_NAME=victory.exe` so the game starts in Turkish on the next launch. If a different file with the same name is already there, for example an MFG Unlocker `winmm.dll`, it is backed up to `bin\patch-backup\<timestamp>\` first and you get a warning. Identical files are left alone.
-4. **Verify** checks that both files are present and that `bin\tr_yama.log` is newer than the last launch from the launcher (the patch rewrites it when it loads).
+3. The launcher automatically copies only `winmm.dll` and `siriusceviri.com.bin` into `<Larp>\mods\` (temp file + rename; an existing install in `bin\` is updated where it is) and enables `LARP_HOST_NAME=victory.exe` so the game starts in Turkish on the next launch. If a different file with the same name is already there, for example an MFG Unlocker `winmm.dll`, it is backed up to `patch-backup\<timestamp>\` in the same folder first and you get a warning. Identical files are left alone.
+4. **Verify** checks that both files are present and that `tr_yama.log` next to the patch is newer than the last launch from the launcher (the patch rewrites it when it loads).
 5. **Remove** deletes only known or launcher-installed files and restores the backup, if any.
 
 Install and Remove are disabled while the game or a build is running. `bin\mfg\winmm.dll` (MFG Unlocker) is never touched.
 
 > The patch only activates when the game runs as `victory.exe` and `host_name::apply` runs before the NVIDIA query. That fix landed in `main` on 7 December 2026 ([gamingwithhomie/larp#1751](https://github.com/gamingwithhomie/larp/pull/1751)). The Build tab shows source compatibility alongside the download and one-click zip install buttons.
+
+## Mods folder
+
+larp has its own mods loader: at start it loads every `.dll` and `.asi` that sits directly in `<Larp>\mods\` (also `<Larp>\bin\mods\` and `%LOCALAPPDATA%\larp\mods\`), unless `LARP_NO_MODS=1`. The **Mods** page manages that folder; the launcher itself never injects anything.
+
+- **Installed mods** lists the `.dll`/`.asi` files. **Disable** moves a file to `mods\disabled\` (sub-folders are not loaded), **Enable** moves it back. Nothing is ever deleted and a different file with the same name is never overwritten.
+- **Add mod** copies picked `.dll`/`.asi` files or a mod zip into `mods\` (a single top folder in the zip is stripped, unsafe paths are skipped). A Turkish patch zip is routed to the Turkish patch installer.
+- **Turkish patch**: new installs go to `mods\winmm.dll` + `mods\siriusceviri.com.bin` (the patch reads its `.bin` and writes `tr_yama.log` next to its own DLL). An existing install in `bin\` keeps working where it is; **Move the patch from bin\ into mods\** is an explicit action that copies and verifies the files first and then moves the originals to `bin\patch-backup\<date>-mods\`.
+- **MFG Unlocker**: new installs go to `mods\mfg\winmm.dll`. It must load before the D3D12 device and is itself a `winmm.dll`, so it does not sit in `mods\` itself; with MFG Unlocker on, the launcher passes it to larp as `LARP_MFG_UNLOCKER_DLL`. An existing `bin\mfg\winmm.dll` is updated in place and larp keeps finding it by itself.
 
 ## Installation
 
@@ -133,6 +142,7 @@ Larp-Launcher/
 │   ├── installer.rs      # One-click build-tool installer
 │   ├── deps.rs           # Automatic runtime DLL detector & selective HTTP Range installer
 │   ├── patch.rs          # Turkish patch installer (user-supplied zip)
+│   ├── mods.rs           # mods\ folder: list, enable/disable, install, patch move
 │   └── ui/               # Dashboard, build, settings, tools, sidebar
 ├── Cargo.toml
 ├── README.md

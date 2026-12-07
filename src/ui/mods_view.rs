@@ -1,0 +1,337 @@
+//! "Modlar" page: the `<larp>\mods\` folder that larp loads by itself, plus the ready-made mods
+//! the launcher installs there (Turkish patch, MFG Unlocker).
+
+use crate::app::{LarpLauncherApp, NavTab, ToolsSubTab};
+use crate::archive::format_bytes;
+use crate::i18n::tr;
+use crate::mods::{self, ModKind};
+use crate::tf;
+use crate::theme::{VectorIcon, body_font, bold_font, card, display_font, mono_font, pal, secondary_button, status_pill};
+use egui::{ScrollArea, Ui, Vec2};
+use std::path::PathBuf;
+use std::time::Duration;
+
+fn muted(ui: &mut Ui, text: impl Into<String>) {
+    ui.add(
+        egui::Label::new(egui::RichText::new(text.into()).font(body_font(11.5)).color(pal::TEXT_SECONDARY)).wrap(),
+    );
+}
+
+fn title(ui: &mut Ui, text: &str) {
+    ui.label(egui::RichText::new(text).font(bold_font(14.5)).color(pal::TEXT_PRIMARY));
+}
+
+enum Action {
+    Toggle(String, bool),
+    Pick,
+    OpenFolder,
+    Refresh,
+    ToggleNoMods(bool),
+    OpenPatchCard,
+    Migrate,
+    ConfirmMigrate,
+    InstallMfg,
+}
+
+pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    // Files can change outside the launcher (Explorer, other tools): rescan every few seconds.
+    let stale = app.mods.dirty
+        || app.mods.report.is_none()
+        || app.mods.last_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(3));
+    if stale && !app.mods.busy {
+        app.mods.refresh(&app.config.paths, app.config.launch.no_mods);
+    }
+    ui.ctx().request_repaint_after(Duration::from_secs(3));
+
+    let report = app.mods.report.clone().unwrap_or_default();
+    let blocked = app.is_game_running() || app.is_building();
+    let can_write = !blocked && !app.mods.busy && !app.patch.busy;
+    let mut actions: Vec<Action> = Vec::new();
+
+    ui.scope(|ui| {
+        let gutter = ui.spacing().scroll.allocated_width();
+        ui.set_max_width(ui.available_width() - gutter);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr("Modlar")).font(display_font(22.0)).color(pal::TEXT_PRIMARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(tr("Yenile")).clicked() {
+                    actions.push(Action::Refresh);
+                }
+                if ui.small_button(tr("mods klasörünü aç")).clicked() {
+                    actions.push(Action::OpenFolder);
+                }
+            });
+        });
+        ui.add_space(8.0);
+        crate::theme::divider(ui);
+    });
+    ui.add_space(14.0);
+
+    ScrollArea::vertical()
+        .id_salt("mods_scroll")
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .show(ui, |ui| {
+            // 1. The folder and its switch
+            card(ui, Some(pal::PINK), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    title(ui, tr("mods klasörü"));
+                    let active = report.active_count();
+                    let off = report.mods.len() - active;
+                    status_pill(ui, &tf!("{0} aktif", active), if active > 0 { pal::MINT } else { pal::TEXT_SECONDARY });
+                    if off > 0 {
+                        status_pill(ui, &tf!("{0} devre dışı", off), pal::TEXT_SECONDARY);
+                    }
+                    if app.config.launch.no_mods {
+                        status_pill(ui, tr("LARP_NO_MODS açık"), pal::GOLD);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new(report.dir.display().to_string()).font(mono_font(11.5)).color(pal::TEXT_BODY),
+                    );
+                    if !report.exists {
+                        ui.label(egui::RichText::new(tr("(henüz yok; ilk modla oluşturulur)")).font(body_font(11.0)).color(pal::TEXT_MUTED));
+                    }
+                });
+                ui.add_space(4.0);
+                muted(
+                    ui,
+                    tr("Oyun (larp) açılışta mods\\ içindeki her .dll ve .asi dosyasını kendisi yükler; launcher yalnızca dosyaları yönetir. Alt klasörler yüklenmez: devre dışı modlar mods\\disabled\\ içinde, MFG Unlocker mods\\mfg\\ içinde durur. Hiçbir dosya silinmez."),
+                );
+                ui.add_space(8.0);
+                let mut load = !app.config.launch.no_mods;
+                if ui
+                    .add_enabled(!blocked, egui::Checkbox::new(&mut load, tr("Modları oyunda yükle (LARP_NO_MODS kapalı)")))
+                    .changed()
+                {
+                    actions.push(Action::ToggleNoMods(!load));
+                }
+                if !report.warnings.is_empty() {
+                    ui.add_space(8.0);
+                    for w in &report.warnings {
+                        ui.add(egui::Label::new(egui::RichText::new(format!("⚠ {w}")).font(body_font(12.0)).color(pal::GOLD)).wrap());
+                    }
+                }
+            });
+
+            ui.add_space(10.0);
+
+            // 2. Installed mods
+            card(ui, None, |ui| {
+                ui.horizontal(|ui| {
+                    title(ui, tr("Kurulu modlar"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if secondary_button(ui, tr("Mod ekle"), Vec2::new(130.0, 32.0), pal::ACCENT, VectorIcon::Download, can_write)
+                            .on_hover_text(tr(".dll, .asi ya da bir mod zipi seçin; mods\\ içine kopyalanır."))
+                            .clicked()
+                        {
+                            actions.push(Action::Pick);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                if report.mods.is_empty() {
+                    muted(ui, tr("mods\\ içinde mod yok. Oyun her zamanki gibi açılır."));
+                }
+                for m in &report.mods {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&m.file_name).font(mono_font(12.5)).color(if m.enabled { pal::TEXT_PRIMARY } else { pal::TEXT_MUTED }));
+                        ui.label(egui::RichText::new(m.kind.label()).font(body_font(11.5)).color(pal::TEXT_SECONDARY));
+                        ui.label(egui::RichText::new(format_bytes(m.size)).font(body_font(11.0)).color(pal::TEXT_MUTED));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let label = if m.enabled { tr("Devre dışı bırak") } else { tr("Etkinleştir") };
+                            if ui.add_enabled(can_write, egui::Button::new(label)).clicked() {
+                                actions.push(Action::Toggle(m.file_name.clone(), !m.enabled));
+                            }
+                            if m.enabled {
+                                status_pill(ui, tr("Aktif"), pal::MINT);
+                            } else {
+                                status_pill(ui, tr("Devre dışı"), pal::TEXT_SECONDARY);
+                            }
+                        });
+                    });
+                }
+                if !report.data_files.is_empty() {
+                    ui.add_space(6.0);
+                    ui.collapsing(tf!("Ek dosyalar ({0})", report.data_files.len()), |ui| {
+                        for (n, sz) in &report.data_files {
+                            ui.label(egui::RichText::new(format!("{n}  ·  {}", format_bytes(*sz))).font(mono_font(11.5)).color(pal::TEXT_SECONDARY));
+                        }
+                    });
+                }
+                if blocked {
+                    ui.add_space(6.0);
+                    muted(ui, tr("Oyun veya derleme çalışırken mod eklenemez ve açılıp kapatılamaz."));
+                }
+            });
+
+            ui.add_space(10.0);
+
+            // 3. Ready-made mods the launcher installs into mods\
+            card(ui, None, |ui| {
+                title(ui, tr("Hazır modlar"));
+                ui.add_space(6.0);
+
+                // Turkish patch
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(ModKind::TurkishPatch.label()).font(bold_font(13.0)).color(pal::TEXT_PRIMARY));
+                    if report.patch_in_mods {
+                        status_pill(ui, tr("mods\\ içinde"), pal::MINT);
+                    } else if report.patch_in_bin {
+                        status_pill(ui, tr("bin\\ içinde (eski konum)"), pal::GOLD);
+                    } else {
+                        status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
+                    }
+                });
+                muted(ui, tr("Yeni kurulumlar mods\\ içine yapılır (winmm.dll + siriusceviri.com.bin). bin\\ içindeki mevcut kurulum olduğu yerde çalışmaya devam eder."));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(tr("Türkçe yama kartını aç")).clicked() {
+                        actions.push(Action::OpenPatchCard);
+                    }
+                    if report.patch_in_bin && !report.patch_in_mods {
+                        let label = if app.mods.confirm_migrate { tr("Eminim, taşı") } else { tr("bin\\ içindeki yamayı mods\\ içine taşı") };
+                        if ui.add_enabled(can_write, egui::Button::new(label)).clicked() {
+                            actions.push(if app.mods.confirm_migrate { Action::ConfirmMigrate } else { Action::Migrate });
+                        }
+                    }
+                });
+                if app.mods.confirm_migrate {
+                    muted(ui, tr("Dosyalar önce mods\\ içine kopyalanıp doğrulanır, sonra bin\\ içindeki asılları bin\\patch-backup\\<tarih>-mods\\ klasörüne taşınır (silinmez)."));
+                }
+
+                ui.add_space(10.0);
+
+                // MFG Unlocker
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("MFG Unlocker").font(bold_font(13.0)).color(pal::TEXT_PRIMARY));
+                    if report.mfg_native.is_some() {
+                        status_pill(ui, tr("bin\\mfg içinde (larp kendisi bulur)"), pal::MINT);
+                    } else if report.mfg.is_some() {
+                        status_pill(ui, tr("mods\\mfg içinde"), pal::MINT);
+                    } else {
+                        status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
+                    }
+                });
+                muted(ui, tr("Yeni kurulumlar mods\\mfg\\winmm.dll olur; launcher MFG Unlocker açıkken bu yolu LARP_MFG_UNLOCKER_DLL ile oyuna verir, böylece larp onu D3D12'den önce yükler. bin\\mfg içinde varsa o güncellenir, ikinci kopya kurulmaz."));
+                let can_mfg = can_write && !app.deps.running && report.mfg.is_none() && report.mfg_native.is_none();
+                if ui.add_enabled(can_mfg, egui::Button::new(tr("MFG Unlocker'ı kur"))).clicked() {
+                    actions.push(Action::InstallMfg);
+                }
+                if report.mfg.is_some() && report.mfg_native.is_none() && !app.config.launch.mfg_unlocker {
+                    muted(ui, tr("MFG Unlocker kapalı (Parametreler > Görüntü ve MFG); açılmadıkça yüklenmez."));
+                }
+            });
+
+            if !report.other_dirs.is_empty() {
+                ui.add_space(10.0);
+                card(ui, None, |ui| {
+                    title(ui, tr("Diğer mod klasörleri"));
+                    muted(ui, tr("larp bu klasörlerdeki .dll/.asi dosyalarını da yükler. Launcher bunlara dokunmaz."));
+                    for (d, names) in &report.other_dirs {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(d.display().to_string()).font(mono_font(11.5)).color(pal::TEXT_BODY));
+                        for n in names {
+                            ui.label(egui::RichText::new(format!("  {n}")).font(mono_font(11.5)).color(pal::TEXT_SECONDARY));
+                        }
+                    }
+                });
+            }
+
+            if app.mods.busy || !app.mods.log.is_empty() {
+                ui.add_space(10.0);
+                card(ui, None, |ui| {
+                    title(ui, tr("Son işlem"));
+                    if app.mods.busy {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            muted(ui, tr("Çalışıyor…"));
+                        });
+                    }
+                    for (is_err, line) in &app.mods.log {
+                        ui.add(egui::Label::new(egui::RichText::new(line).font(body_font(12.0)).color(if *is_err { pal::DANGER } else { pal::TEXT_BODY })).wrap());
+                    }
+                });
+            }
+            ui.add_space(20.0);
+        });
+
+    for a in actions {
+        match a {
+            Action::Refresh => app.mods.dirty = true,
+            Action::OpenFolder => {
+                let d = mods::mods_dir(&app.config.paths);
+                if std::fs::create_dir_all(&d).is_ok() {
+                    let _ = open::that(d);
+                }
+            }
+            Action::ToggleNoMods(v) => {
+                app.config.launch.no_mods = v;
+                app.save_config();
+                app.mods.dirty = true;
+            }
+            Action::Toggle(name, enable) => {
+                if crate::patch::process_running(&app.config.paths.active_exe_name) {
+                    app.push_toast(tr("Oyun çalışıyor; önce kapatın."), true);
+                } else {
+                    match mods::set_enabled(&app.config.paths, &name, enable) {
+                        Ok(m) => app.push_toast(m, false),
+                        Err(e) => app.push_toast(e, true),
+                    }
+                }
+                app.mods.dirty = true;
+                app.patch.scanned_dir.clear();
+            }
+            Action::Pick => pick_and_install(app),
+            Action::OpenPatchCard => {
+                app.active_tab = NavTab::Tools;
+                app.tools_subtab = ToolsSubTab::TurkishPatch;
+            }
+            Action::Migrate => app.mods.confirm_migrate = true,
+            Action::ConfirmMigrate => {
+                if crate::patch::process_running(&app.config.paths.active_exe_name) {
+                    app.mods.confirm_migrate = false;
+                    app.push_toast(tr("Oyun çalışıyor; önce kapatın."), true);
+                } else {
+                    app.mods.start_migrate(app.config.paths.clone());
+                }
+            }
+            Action::InstallMfg => app.start_deps_install(vec![crate::deps::RuntimeDep::MfgUnlocker], None),
+        }
+    }
+}
+
+fn pick_and_install(app: &mut LarpLauncherApp) {
+    let mut d = rfd::FileDialog::new()
+        .add_filter(tr("Mod dosyaları"), &["dll", "asi", "zip", "bin", "ini", "json"])
+        .add_filter(tr("Tüm dosyalar"), &["*"]);
+    if let Some(dl) = dirs::download_dir() {
+        d = d.set_directory(dl);
+    }
+    let Some(picked) = d.pick_files() else { return };
+    if crate::patch::process_running(&app.config.paths.active_exe_name) {
+        app.push_toast(tr("Oyun çalışıyor; önce kapatın."), true);
+        return;
+    }
+    let mods_dir = mods::mods_dir(&app.config.paths);
+    if mods::picked_is_turkish_patch(&picked) {
+        // The patch has its own checked installer; it goes to mods\ unless bin\ already has it.
+        let target = mods::patch_dir(&app.config.paths);
+        if target != mods_dir {
+            app.push_toast(tr("Türkçe yama zaten bin\\ içinde kurulu; iki kopya olmasın diye mods\\ içine kurulmadı. Hazır modlar > taşı'yı kullanın."), true);
+            return;
+        }
+        match crate::patch::Source::from_picked(&picked) {
+            Ok(src) => {
+                app.patch.pick_and_install(src, target, app.config.paths.active_exe_name.clone());
+                app.active_tab = NavTab::Tools;
+                app.tools_subtab = ToolsSubTab::TurkishPatch;
+            }
+            Err(e) => app.push_toast(e, true),
+        }
+        return;
+    }
+    let picked: Vec<PathBuf> = picked;
+    app.mods.start_install(mods_dir, picked);
+}

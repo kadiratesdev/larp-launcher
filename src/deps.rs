@@ -81,7 +81,7 @@ impl RuntimeDep {
     pub fn label(self) -> &'static str {
         match self {
             RuntimeDep::Streamline => tr("NVIDIA Streamline (DLSS-G / Reflex)"),
-            RuntimeDep::MfgUnlocker => tr("MFG Unlocker (bin\\mfg\\winmm.dll)"),
+            RuntimeDep::MfgUnlocker => tr("MFG Unlocker (mods\\mfg\\winmm.dll)"),
             RuntimeDep::CoreRuntime => tr("D3D12 Agility SDK ve VC++ Runtime"),
             RuntimeDep::Dlss => tr("NVIDIA DLSS DLL'leri"),
             RuntimeDep::Fsr => tr("AMD FidelityFX FSR DLL'leri"),
@@ -122,7 +122,7 @@ impl RuntimeDep {
                 tr("Streamline FG backend ve MFG Unlocker için gerekli (sl.interposer, sl.dlss_g, nvngx_dlssg)")
             }
             RuntimeDep::MfgUnlocker => {
-                tr("RTX kartlarda 2x–6x Multi-Frame Generation açar (bin\\mfg\\winmm.dll, Türkçe yamaya dokunmaz)")
+                tr("RTX kartlarda 2x–6x Multi-Frame Generation açar (mods\\mfg\\winmm.dll, Türkçe yamaya dokunmaz)")
             }
             RuntimeDep::CoreRuntime => {
                 tr("Larp D3D12 Enhanced Barriers çalışma zamanı (bin\\D3D12\\D3D12Core.dll ve VC++ DLL'leri)")
@@ -159,7 +159,10 @@ pub fn find_mfg_unlocker_dll(config: &LauncherConfig) -> Option<PathBuf> {
         root.join("mfg").join("winmm.dll"),
         root.join("mfg").join("MFGUnlocker.dll"),
     ];
-    candidates.into_iter().find(|p| p.is_file())
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .or_else(|| crate::mods::mods_mfg_dll(&config.paths))
 }
 
 pub fn streamline_required(config: &LauncherConfig) -> bool {
@@ -195,7 +198,7 @@ pub fn check_dep(dep: RuntimeDep, config: &LauncherConfig) -> DepCheck {
         }
         RuntimeDep::MfgUnlocker => {
             let found = find_mfg_unlocker_dll(config);
-            let target_dir = bin.join("mfg");
+            let target_dir = crate::mods::mfg_install_dir(&config.paths);
             let missing = if found.is_some() {
                 Vec::new()
             } else {
@@ -896,14 +899,18 @@ fn install_mfg_unlocker(
         .and_then(|r| r.into_string().ok())
         .and_then(|s| parse_sha256sums(&s).remove("mfgunlocker.dll"));
 
-    let _ = tx.send(DepsEvent::Log(tf!(
-        "MFG Unlocker {0} indiriliyor -> bin\\mfg\\winmm.dll...",
-        rel.tag_name
-    )));
-
-    let target_dir = config.paths.bin_dir().join("mfg");
+    // New installs go to mods\mfg\ (passed to larp via LARP_MFG_UNLOCKER_DLL); an existing
+    // bin\mfg\ install is updated in place so there is never a second copy.
+    let target_dir = crate::mods::mfg_install_dir(&config.paths);
+    let shown = target_dir
+        .strip_prefix(config.paths.larp_path())
+        .unwrap_or(&target_dir)
+        .join("winmm.dll")
+        .display()
+        .to_string();
+    let _ = tx.send(DepsEvent::Log(tf!("MFG Unlocker {0} indiriliyor -> {1}...", rel.tag_name, shown)));
     fs::create_dir_all(&target_dir)
-        .map_err(|e| tf!("bin\\mfg klasörü oluşturulamadı: {0}", e))?;
+        .map_err(|e| tf!("{0} klasörü oluşturulamadı: {1}", target_dir.display(), e))?;
     let dest = target_dir.join("winmm.dll");
 
     extract_selective_from_remote_zip(

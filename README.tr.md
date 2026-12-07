@@ -82,13 +82,22 @@ Türkçe yama [Sirius Çeviri](https://siriusceviri.com/threads/grand-theft-auto
 
 1. **Türkçe yamayı indir** düğmesiyle yama zipini indirin.
 2. **Zip seç ve otomatik kur** (ya da bir klasör / iki ayrı dosya) ile seçin. Dosya penceresi İndirilenler klasöründe açılır; zip yerinde okunur ve iki dosyanın SHA-256'sı doğrulanır (bilinen paketle eşleşirse **Resmî paket doğrulandı** görünür; eşleşmeyen paket uyarıyla kabul edilir).
-3. Launcher yalnızca `winmm.dll` ve `siriusceviri.com.bin` dosyalarını `<Larp>\bin\` içine otomatik kopyalar (geçici dosya + yeniden adlandırma) ve `LARP_HOST_NAME=victory.exe` ayarını açar; böylece oyunu başlattığınızda doğrudan Türkçe açılır. Aynı adda farklı bir dosya varsa (örneğin MFG Unlocker `winmm.dll`) önce `bin\patch-backup\<zaman>\` altına yedeklenir ve uyarı verilir. Aynı dosyalara dokunulmaz.
-4. **Doğrula**, iki dosyanın da yerinde olduğunu ve `bin\tr_yama.log` dosyasının launcher'dan yapılan son başlatmadan yeni olduğunu denetler (yama yüklendiğinde bu dosyayı günceller).
+3. Launcher yalnızca `winmm.dll` ve `siriusceviri.com.bin` dosyalarını `<Larp>\mods\` içine otomatik kopyalar (geçici dosya + yeniden adlandırma; `bin\` içindeki mevcut kurulum olduğu yerde güncellenir) ve `LARP_HOST_NAME=victory.exe` ayarını açar; böylece oyunu başlattığınızda doğrudan Türkçe açılır. Aynı adda farklı bir dosya varsa (örneğin MFG Unlocker `winmm.dll`) önce `bin\patch-backup\<zaman>\` altına yedeklenir ve uyarı verilir. Aynı dosyalara dokunulmaz.
+4. **Doğrula**, iki dosyanın da yerinde olduğunu ve yamanın yanındaki `tr_yama.log` dosyasının launcher'dan yapılan son başlatmadan yeni olduğunu denetler (yama yüklendiğinde bu dosyayı günceller).
 5. **Kaldır**, yalnızca bilinen ya da launcher'ın kurduğu dosyaları siler ve varsa yedeği geri koyar.
 
 Oyun ya da derleme çalışırken Kur ve Kaldır kapalıdır. `bin\mfg\winmm.dll` (MFG Unlocker) hiçbir zaman değiştirilmez.
 
 > Yama yalnızca oyun `victory.exe` adıyla çalışırsa ve `host_name::apply` NVIDIA sorgusundan önce çalışırsa açılır. Bu düzeltme 7 Aralık 2026'dan itibaren `main`'dedir ([gamingwithhomie/larp#1751](https://github.com/gamingwithhomie/larp/pull/1751)). Derleme sekmesi kaynak uyumluluğuyla birlikte indirme ve tek tıkla zip kurma düğmelerini gösterir.
+
+## Mods klasörü
+
+larp'ın kendi mod yükleyicisi var: açılışta `<Larp>\mods\` içinde doğrudan duran her `.dll` ve `.asi` dosyasını yükler (ayrıca `<Larp>\bin\mods\` ve `%LOCALAPPDATA%\larp\mods\`), `LARP_NO_MODS=1` değilse. **Modlar** sayfası bu klasörü yönetir; launcher oyuna kendisi hiçbir şey enjekte etmez.
+
+- **Kurulu modlar** `.dll`/`.asi` dosyalarını listeler. **Devre dışı bırak** dosyayı `mods\disabled\` içine taşır (alt klasörler yüklenmez), **Etkinleştir** geri taşır. Hiçbir dosya silinmez, aynı adlı farklı bir dosyanın üzerine yazılmaz.
+- **Mod ekle** seçilen `.dll`/`.asi` dosyalarını ya da bir mod zipini `mods\` içine kopyalar (zipteki tek üst klasör atlanır, güvensiz yollar alınmaz). Türkçe yama zipi Türkçe yama kurulumuna yönlendirilir.
+- **Türkçe yama**: yeni kurulumlar `mods\winmm.dll` + `mods\siriusceviri.com.bin` olur (yama `.bin` dosyasını kendi DLL'inin yanında arar ve `tr_yama.log`u oraya yazar). `bin\` içindeki mevcut kurulum olduğu yerde çalışmaya devam eder; **bin\ içindeki yamayı mods\ içine taşı** ayrı ve onaylı bir işlemdir: dosyaları önce kopyalayıp doğrular, sonra asılları `bin\patch-backup\<tarih>-mods\` içine taşır.
+- **MFG Unlocker**: yeni kurulumlar `mods\mfg\winmm.dll` olur. D3D12 cihazından önce yüklenmesi gerekir ve kendisi de bir `winmm.dll` olduğu için `mods\` içinde durmaz; MFG Unlocker açıkken launcher onu larp'a `LARP_MFG_UNLOCKER_DLL` ile verir. Mevcut `bin\mfg\winmm.dll` yerinde güncellenir, larp onu kendisi bulmaya devam eder.
 
 ## Kurulum
 
@@ -133,6 +142,7 @@ Larp-Launcher/
 │   ├── installer.rs      # Tek tuşla derleme aracı kurulumu
 │   ├── deps.rs           # Çalışma zamanı DLL denetleyicisi ve seçici HTTP Range kurucusu
 │   ├── patch.rs          # Türkçe yama kurucusu (kullanıcının zipi)
+│   ├── mods.rs           # mods\ klasörü: liste, aç/kapat, kurulum, yamayı taşıma
 │   └── ui/               # Ana ekran, derleme, parametreler, araçlar, kenar çubuğu
 ├── Cargo.toml
 ├── README.md

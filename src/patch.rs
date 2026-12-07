@@ -571,7 +571,17 @@ fn file_status(path: &Path) -> FileStatus {
     }
 }
 
+/// `<larp>\mods\` that does not exist yet but will be created on install.
+fn is_new_mods_dir(dir: &Path) -> bool {
+    file_name_of(dir).eq_ignore_ascii_case(crate::mods::MODS_DIR)
+        && !dir.exists()
+        && dir.parent().is_some_and(|p| p.join("bin").is_dir())
+}
+
 pub fn scan(bin_dir: &Path) -> DirStatus {
+    if is_new_mods_dir(bin_dir) {
+        return DirStatus { bin_dir_ok: true, ..Default::default() };
+    }
     if !bin_dir.is_dir() {
         return DirStatus::default();
     }
@@ -614,9 +624,20 @@ pub fn process_running(exe_name: &str) -> bool {
     }
 }
 
+/// `bin\winmm.dll` / `mods\winmm.dll`: the file as the user sees it.
+fn at(dir: &Path, name: &str) -> String {
+    format!("{}\\{}", file_name_of(dir), name)
+}
+
 fn guard_bin_dir(bin_dir: &Path) -> Result<(), String> {
     if file_name_of(bin_dir).eq_ignore_ascii_case("mfg") {
         return Err(tr("bin\\mfg klasörüne yama kurulmaz.").to_string());
+    }
+    // New installs go to <larp>\mods\ (larp's own mods loader), which may not exist yet.
+    if file_name_of(bin_dir).eq_ignore_ascii_case(crate::mods::MODS_DIR)
+        && bin_dir.parent().is_some_and(|p| p.join("bin").is_dir())
+    {
+        let _ = fs::create_dir_all(bin_dir);
     }
     if !bin_dir.is_dir() {
         return Err(tr("bin klasörü bulunamadı. Ayarlar > Dizinler bölümünden Larp klasörünü kontrol edin.").to_string());
@@ -711,13 +732,13 @@ pub fn install(src: &Source, bin_dir: &Path, state_dir: &Path, exe_name: &str) -
                 Ok(h) => h,
                 Err(e) => {
                     rollback(&done);
-                    return Outcome::fail(tf!("bin\\{0} okunamadı: {1}", name, e));
+                    return Outcome::fail(tf!("{0} okunamadı: {1}", at(bin_dir, name), e));
                 }
             };
             if &have == want {
                 out.lines.push(ln(
                     Level::Info,
-                    tf!("bin\\{0}: aynı dosya zaten kurulu, dokunulmadı.", name),
+                    tf!("{0}: aynı dosya zaten kurulu, dokunulmadı.", at(bin_dir, name)),
                 ));
                 continue;
             }
@@ -726,7 +747,7 @@ pub fn install(src: &Source, bin_dir: &Path, state_dir: &Path, exe_name: &str) -
             let b = backup_root.join(name);
             if let Err(e) = fs::create_dir_all(&backup_root).and_then(|_| fs::copy(&target, &b).map(|_| ())) {
                 rollback(&done);
-                return Outcome::fail(tf!("bin\\{0} yedeklenemedi: {1}", name, e));
+                return Outcome::fail(tf!("{0} yedeklenemedi: {1}", at(bin_dir, name), e));
             }
             if name == PATCH_DLL && size >= MFG_DLL_MIN_SIZE && have != KNOWN_DLL_SHA {
                 out.lines.push(ln(
@@ -742,9 +763,9 @@ pub fn install(src: &Source, bin_dir: &Path, state_dir: &Path, exe_name: &str) -
                 out.lines.push(ln(
                     Level::Warn,
                     tf!(
-                        "bin\\{0} farklı/bilinmeyen bir dosyaydı; bin\\{1}\\{2}\\ altına yedeklendi.",
-                        name,
-                        BACKUP_DIR,
+                        "{0} farklı/bilinmeyen bir dosyaydı; {1}\\{2}\\ altına yedeklendi.",
+                        at(bin_dir, name),
+                        at(bin_dir, BACKUP_DIR),
                         ts
                     ),
                 ));
@@ -758,7 +779,7 @@ pub fn install(src: &Source, bin_dir: &Path, state_dir: &Path, exe_name: &str) -
             o.lines.insert(0, ln(Level::Warn, tr("Kurulum yarıda kaldı, yapılan değişiklikler geri alındı.")));
             return o;
         }
-        out.lines.push(ln(Level::Ok, tf!("bin\\{0} kuruldu ({1} MB).", name, mb(if name == PATCH_DLL { payload.dll_size } else { payload.bin_size }))));
+        out.lines.push(ln(Level::Ok, tf!("{0} kuruldu ({1} MB).", at(bin_dir, name), mb(if name == PATCH_DLL { payload.dll_size } else { payload.bin_size }))));
         out.changed = true;
         done.push((target, backup.clone()));
         new_records.push(InstalledFile {
@@ -818,14 +839,14 @@ pub fn remove(bin_dir: &Path, state_dir: &Path, exe_name: &str) -> Outcome {
         let target = bin_dir.join(name);
         let rec = st.installed.iter().find(|i| i.name == name).cloned();
         if !target.is_file() {
-            out.lines.push(ln(Level::Info, tf!("bin\\{0}: yok, atlandı.", name)));
+            out.lines.push(ln(Level::Info, tf!("{0}: yok, atlandı.", at(bin_dir, name))));
             continue;
         }
         let have = match sha_file(&target) {
             Ok(h) => h,
             Err(e) => {
                 out.ok = false;
-                out.lines.push(ln(Level::Err, tf!("bin\\{0} okunamadı: {1}", name, e)));
+                out.lines.push(ln(Level::Err, tf!("{0} okunamadı: {1}", at(bin_dir, name), e)));
                 continue;
             }
         };
@@ -833,29 +854,29 @@ pub fn remove(bin_dir: &Path, state_dir: &Path, exe_name: &str) -> Outcome {
         if !ours {
             out.lines.push(ln(
                 Level::Warn,
-                tf!("bin\\{0} bilinmeyen veya değiştirilmiş; silinmedi.", name),
+                tf!("{0} bilinmeyen veya değiştirilmiş; silinmedi.", at(bin_dir, name)),
             ));
             continue;
         }
         if let Err(e) = fs::remove_file(&target) {
             out.ok = false;
-            out.lines.push(ln(Level::Err, tf!("bin\\{0} silinemedi (oyun açık olabilir): {1}", name, e)));
+            out.lines.push(ln(Level::Err, tf!("{0} silinemedi (oyun açık olabilir): {1}", at(bin_dir, name), e)));
             continue;
         }
         out.changed = true;
-        out.lines.push(ln(Level::Ok, tf!("bin\\{0} silindi.", name)));
+        out.lines.push(ln(Level::Ok, tf!("{0} silindi.", at(bin_dir, name))));
         if let Some(r) = rec {
             if let Some(b) = r.backup.as_deref().map(PathBuf::from) {
                 if b.is_file() {
                     match replace_with_file(&b, &target) {
-                        Ok(()) => out.lines.push(ln(Level::Ok, tf!("bin\\{0} önceki dosya yedekten geri yüklendi.", name))),
+                        Ok(()) => out.lines.push(ln(Level::Ok, tf!("{0} önceki dosya yedekten geri yüklendi.", at(bin_dir, name)))),
                         Err(e) => {
                             out.ok = false;
                             out.lines.push(ln(Level::Err, e));
                         }
                     }
                 } else {
-                    out.lines.push(ln(Level::Warn, tf!("bin\\{0} için yedek bulunamadı.", name)));
+                    out.lines.push(ln(Level::Warn, tf!("{0} için yedek bulunamadı.", at(bin_dir, name))));
                 }
             }
             st.installed.retain(|i| i.name != name);
@@ -884,14 +905,14 @@ pub fn remove(bin_dir: &Path, state_dir: &Path, exe_name: &str) -> Outcome {
 
 pub fn verify(bin_dir: &Path, state_dir: &Path, host_name: &str) -> Outcome {
     let mut out = Outcome { ok: true, ..Default::default() };
-    if !bin_dir.is_dir() {
+    if !bin_dir.is_dir() && !is_new_mods_dir(bin_dir) {
         return Outcome::fail(tr("bin klasörü bulunamadı."));
     }
     let s = scan(bin_dir);
     for (name, fs_) in [(PATCH_DLL, &s.dll), (PATCH_BIN, &s.bin)] {
         if !fs_.present {
             out.ok = false;
-            out.lines.push(ln(Level::Err, tf!("bin\\{0} yok.", name)));
+            out.lines.push(ln(Level::Err, tf!("{0} yok.", at(bin_dir, name))));
         } else if name == PATCH_DLL && s.dll_is_mfg() {
             out.ok = false;
             out.lines.push(ln(
@@ -899,11 +920,11 @@ pub fn verify(bin_dir: &Path, state_dir: &Path, host_name: &str) -> Outcome {
                 tf!("bin\\winmm.dll {0} MB; yama değil, MFG Unlocker'a benziyor.", mb(fs_.size)),
             ));
         } else if fs_.known(name) {
-            out.lines.push(ln(Level::Ok, tf!("bin\\{0}: resmî paket ({1}…).", name, short(fs_.sha.as_deref().unwrap_or("")))));
+            out.lines.push(ln(Level::Ok, tf!("{0}: resmî paket ({1}…).", at(bin_dir, name), short(fs_.sha.as_deref().unwrap_or("")))));
         } else {
             out.lines.push(ln(
                 Level::Warn,
-                tf!("bin\\{0}: bilinmeyen paket ({1}…); çalışabilir ama doğrulanamadı.", name, short(fs_.sha.as_deref().unwrap_or(""))),
+                tf!("{0}: bilinmeyen paket ({1}…); çalışabilir ama doğrulanamadı.", at(bin_dir, name), short(fs_.sha.as_deref().unwrap_or(""))),
             ));
         }
     }
@@ -1111,6 +1132,17 @@ impl PatchUi {
                     self.busy = false;
                     self.inspecting = false;
                     if kind == Op::Install && outcome.ok {
+                        let in_mods = Path::new(&self.scanned_dir)
+                            .file_name()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(crate::mods::MODS_DIR));
+                        if in_mods && config.launch.no_mods {
+                            config.launch.no_mods = false;
+                            res.config_changed = true;
+                            outcome.lines.push(ln(
+                                Level::Ok,
+                                tr("LARP_NO_MODS kapatıldı: yama mods\\ içinden yüklenir."),
+                            ));
+                        }
                         let h = config.launch.host_name.trim().to_string();
                         if h.is_empty() {
                             config.launch.host_name = "victory.exe".to_string();
