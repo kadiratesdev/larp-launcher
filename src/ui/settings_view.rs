@@ -689,6 +689,9 @@ fn show_console_perf_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
 
 fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
     let mut changed = false;
+    app.refresh_conflicts(false);
+    let optifg = crate::conflicts::optifg_on(&app.conflict_facts);
+    let mut optifg_toast = false;
     let l = &mut app.config.launch;
 
     card(ui, Some(pal::PINK), |ui| {
@@ -723,9 +726,18 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 ui.end_row();
 
                 ui.label(tr("MFG Unlocker (LARP_MFG_UNLOCKER):"));
-                changed |= ui
-                    .checkbox(&mut l.mfg_unlocker, tr("Aktif (=1) — 2x-6x MFG + harici winmm.dll"))
-                    .changed();
+                {
+                    let clash = !l.mfg_unlocker && optifg;
+                    let r = ui.add_enabled(
+                        !clash,
+                        egui::Checkbox::new(&mut l.mfg_unlocker, tr("Aktif (=1) — 2x-6x MFG + harici winmm.dll")),
+                    );
+                    if clash {
+                        r.on_disabled_hover_text(tr("OptiScaler kare üretimi (OptiFG) açık. Önce OptiScaler'da kare üretimini kapatın (Insert menüsü) ya da OptiScaler'ı devre dışı bırakın."));
+                    } else {
+                        changed |= r.changed();
+                    }
+                }
                 ui.end_row();
 
                 ui.label(tr("Harici MFG DLL (Opsiyonel):"));
@@ -776,7 +788,7 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                             ("ditto", tr("DittoSR")),
                         ],
                     );
-                    changed |= combo_str(
+                    let fg_changed = combo_str(
                         ui,
                         "set_fg_mult",
                         &mut l.frame_generation,
@@ -790,6 +802,14 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                             ("6x", "6x"),
                         ],
                     );
+                    if fg_changed {
+                        let turns_on = crate::conflicts::fg_multiplier_on(&l.frame_generation) == Some(true);
+                        if turns_on && optifg {
+                            l.frame_generation = "off".to_string();
+                            optifg_toast = true;
+                        }
+                    }
+                    changed |= fg_changed;
                 });
                 ui.end_row();
 
@@ -805,6 +825,16 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 ui.end_row();
             });
     });
+
+    if optifg_toast {
+        app.push_toast(
+            tr("OptiScaler kare üretimi (OptiFG) açık olduğu için larp kare üretimi açılmadı (Kapalı bırakıldı). Önce OptiScaler'da kare üretimini kapatın."),
+            true,
+        );
+    }
+    if changed {
+        app.refresh_conflicts(true);
+    }
 
     ui.add_space(10.0);
     crate::ui::patch_card::show_patch_card(app, ui);

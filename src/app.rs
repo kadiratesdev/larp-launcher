@@ -103,6 +103,12 @@ pub struct LarpLauncherApp {
     pub mods: crate::mods::ModsUi,
     pub trainer: crate::trainer::TrainerUi,
     pub optiscaler: crate::optiscaler::OptiUi,
+    /// Conflict check (clashing options), refreshed every few seconds.
+    pub conflict_facts: crate::conflicts::Facts,
+    pub conflict_hits: Vec<crate::conflicts::Hit>,
+    conflict_at: Option<std::time::Instant>,
+    /// Launch held back by a blocking conflict: Some(preload_only).
+    pub conflict_prompt: Option<bool>,
 
     // Build state
     pub build_phase: BuildPhase,
@@ -224,6 +230,10 @@ impl LarpLauncherApp {
             mods: crate::mods::ModsUi::default(),
             trainer: crate::trainer::TrainerUi::default(),
             optiscaler: crate::optiscaler::OptiUi::default(),
+            conflict_facts: crate::conflicts::Facts::default(),
+            conflict_hits: Vec::new(),
+            conflict_at: None,
+            conflict_prompt: None,
 
             build_phase: BuildPhase::Idle,
             build_progress: 0.0,
@@ -642,9 +652,25 @@ impl LarpLauncherApp {
 
     /// Check required runtime dependencies (Streamline, MFG Unlocker, D3D12, etc.) before launch.
     /// If anything required by active launch switches is missing, prompt to auto-install & launch.
+    /// Re-read files/config for the conflict check (at most every 3 s unless forced).
+    pub fn refresh_conflicts(&mut self, force: bool) {
+        if force || self.conflict_at.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(3)) {
+            self.conflict_facts = crate::conflicts::gather(&self.config);
+            self.conflict_hits = crate::conflicts::evaluate(&self.conflict_facts);
+            self.conflict_at = Some(std::time::Instant::now());
+        }
+    }
+
     pub fn launch_game(&mut self, preload_only: bool) {
         if self.is_game_running() || self.is_building() || self.deps.running {
             return;
+        }
+        if !preload_only {
+            self.refresh_conflicts(true);
+            if crate::conflicts::blocks(&self.conflict_hits) {
+                self.conflict_prompt = Some(preload_only);
+                return;
+            }
         }
         // Only prompt for runtime DLLs when the core exe & game exist; otherwise let spawn_game
         // report the clear missing-exe/game-dir error directly.
@@ -667,6 +693,15 @@ impl LarpLauncherApp {
     pub fn launch_game_now(&mut self, preload_only: bool) {
         if self.is_game_running() || self.is_building() || self.deps.running {
             return;
+        }
+        // Conflict guard: a blocking clash (e.g. OptiFG + larp's own frame generation) stops the
+        // launch here, whichever path asked for it (Play, deps prompt, auto-launch after install).
+        if !preload_only {
+            self.refresh_conflicts(true);
+            if crate::conflicts::blocks(&self.conflict_hits) {
+                self.conflict_prompt = Some(preload_only);
+                return;
+            }
         }
         self.game_logs.clear();
         self.game_input_ready = false;
@@ -1201,6 +1236,7 @@ impl eframe::App for LarpLauncherApp {
 
         // Pre-launch missing runtime components modal (Streamline / MFG / D3D12)
         crate::ui::deps_ui::show_missing_deps_modal(self, ctx);
+        crate::ui::conflicts_ui::show_conflict_modal(self, ctx);
 
         // Floating toast notifications
         self.show_toast_overlay(ctx);

@@ -1,6 +1,7 @@
 pub mod build_view;
 pub mod dashboard;
 pub mod deps_ui;
+pub mod conflicts_ui;
 pub mod mods_view;
 pub mod patch_card;
 pub mod settings_view;

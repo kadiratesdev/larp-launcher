@@ -42,6 +42,8 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
             ui.add_space(12.0);
 
+            crate::ui::conflicts_ui::conflict_card(app, ui);
+
             // 2. Primary Action Strip (fills full available width cleanly)
             let strip_w = ui.available_width();
             let gap = 10.0;

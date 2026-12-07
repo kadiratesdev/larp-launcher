@@ -15,6 +15,7 @@ mod winchrome;
 mod theme;
 mod trainer;
 mod optiscaler;
+mod conflicts;
 mod updater;
 mod ui;
 
