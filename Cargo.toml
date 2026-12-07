@@ -1,6 +1,6 @@
 [package]
 name = "larp-launcher"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2024"
 description = "Larp Launcher: live source builder, version archive and launcher for gamingwithhomie/larp"
 
