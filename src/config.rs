@@ -539,6 +539,10 @@ impl Default for LauncherConfig {
 
 impl LauncherConfig {
     pub fn config_file_path() -> PathBuf {
+        // Test/capture hook: LARP_CONFIG_FILE points the launcher at a scratch config.
+        if let Some(p) = std::env::var_os("LARP_CONFIG_FILE").filter(|p| !p.is_empty()) {
+            return PathBuf::from(p);
+        }
         let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
         base.join("Larp-Launcher").join("config.json")
     }
@@ -1201,6 +1205,10 @@ mod tests {
             launch: LaunchConfig::default(),
             active_profile_name: "Test".to_string(),
             profiles: vec![],
+            language: None,
+            window: WindowState::default(),
+            github_token: String::new(),
+            auto_update: true,
         };
         let env = cfg.build_env_map(false);
         assert_eq!(env.get("LARP_HOST_NAME").map(String::as_str), Some("victory.exe"));

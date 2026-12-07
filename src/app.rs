@@ -18,7 +18,7 @@ use crate::runner::{
 };
 use crate::theme::{self, body_font, pal};
 use crate::ui::{build_view, dashboard, settings_view, sidebar, titlebar, tools_view};
-use egui::{Align2, Color32, CornerRadius, Margin, Pos2, Stroke, Vec2};
+use egui::{Align2, Color32, CornerRadius, Margin, Pos2, Stroke};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -49,6 +49,7 @@ pub enum SettingsSubTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolsSubTab {
     Utilities,
+    TurkishPatch,
     LegacyImport,
     LogViewer,
     ControlsIni,
@@ -96,6 +97,7 @@ pub struct LarpLauncherApp {
     toolchain_rx: Option<Receiver<ToolchainReport>>,
     pub toolchain_checked: bool,
     pub tools: crate::installer::InstallerState,
+    pub patch: crate::patch::PatchUi,
 
     // Build state
     pub build_phase: BuildPhase,
@@ -179,6 +181,7 @@ impl LarpLauncherApp {
                 _ => SettingsSubTab::Directories,
             },
             tools_subtab: match std::env::var("LARP_START_SUBTAB").unwrap_or_default().as_str() {
+                "patch" => ToolsSubTab::TurkishPatch,
                 "legacy" => ToolsSubTab::LegacyImport,
                 "logs" => ToolsSubTab::LogViewer,
                 "controlsini" => ToolsSubTab::ControlsIni,
@@ -210,6 +213,7 @@ impl LarpLauncherApp {
             toolchain_rx: None,
             toolchain_checked: false,
             tools: crate::installer::InstallerState::new(),
+            patch: crate::patch::PatchUi::new(),
 
             build_phase: BuildPhase::Idle,
             build_progress: 0.0,
@@ -612,6 +616,7 @@ impl LarpLauncherApp {
         self.game_rx = Some(rx);
         self.game_stop = Some(Arc::clone(&stop));
 
+        crate::patch::record_launch(&crate::patch::state_dir());
         spawn_game(self.config.clone(), preload_only, tx, stop);
     }
 
@@ -770,6 +775,17 @@ impl LarpLauncherApp {
 
         self.poll_update(ctx);
 
+        // 1c. Turkish patch: keep the bin\ status fresh and drain finished jobs
+        let patch_bin = self.config.paths.bin_dir();
+        self.patch.ensure_scanned(patch_bin);
+        let patch_res = self.patch.poll(&mut self.config);
+        if patch_res.config_changed {
+            self.save_config();
+        }
+        if let Some((msg, is_err)) = patch_res.toast {
+            self.push_toast(msg, is_err);
+        }
+
         // 2. Toolchain receiver
         if let Some(ref rx) = self.toolchain_rx {
             if let Ok(report) = rx.try_recv() {
@@ -921,6 +937,7 @@ impl LarpLauncherApp {
             || self.is_game_running()
             || self.checking_github
             || self.tools.running
+            || self.patch.working()
             || self.computing_disk_stats
             || self.toast.is_some()
         {

@@ -40,6 +40,7 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 - **Profiller ve parametreler.** Konsol modu (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, intro atlama, performans paneli, görüntü / upscaler / Reflex / HDR10, ses ve bellek, klavye-fare-DualSense ayarları ve özel `LARP_*` ortam değişkenleri arayüzden düzenlenir. Mevcut `launch-mfg.ps1` veya `.cmd` dosyasından içe aktarma ve birden fazla başlatma profili desteklenir. `game-dir.txt` ve `options.ini` de buradan senkronize edilebilir.
 - **Yerleşik araçlar.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader heap (`nv-profile`) kontrolü ve yönetici yetkisiyle 1024 / 2048 MB uygulama, `zip-logs`, disk ve önbellek kullanımı, canlı oturum logu, diskteki log görüntüleyici ve `controls.ini` düzenleyici.
 - **Tek tuşla derleme araçları.** Derleme sekmesi Git, MSVC C++ Build Tools, Windows SDK (DXC) ve Rust'ı denetler ve eksik olanları kurabilir. Kurulu araçlar da yeniden kurulup onarılabilir; kurulum akışını denemek için uygundur.
+- **Türkçe yama kurucusu (zipi siz seçersiniz).** **Loglar ve araçlar → Türkçe yama**, **Derleme** ekranındaki hızlı çubuk ve **Parametreler → Görüntü ve MFG** üzerinden Sirius Çeviri Türkçe yamasını indirip zipi seçtiğinizde `winmm.dll` ve `siriusceviri.com.bin` dosyaları `bin\` içine otomatik kurulur ve `LARP_HOST_NAME=victory.exe` açılır. Bkz. [Türkçe yama](#türkçe-yama-sirius-çeviri).
 - **9 arayüz dili.** English, Türkçe, 中文 (简体), Español, Русский, Français, Polski, Português ve Deutsch. İlk açılışta Windows ekran dilini izler, başlık çubuğundan veya Parametreler'den anında değiştirilir. Çevirisi eksik metinler İngilizce görünür.
 - **Kendini güncelleme.** Açılışta son [GitHub release](https://github.com/kadiratesdev/larp-launcher/releases) denetlenir, `Larp-Launcher.exe` indirilir, SHA-256 (`Larp-Launcher.exe.sha256`) doğrulanır, exe yerinde değiştirilir ve uygulama yeniden başlar. Oyun, derleme veya kurulum sürerken güncelleme yapılmaz. Sürümler ekranından kapatılabilir.
 - **Sürüm yönetimi.** **Sürümler** sekmesi yüklü sürümü, güncel olup olmadığınızı ve notlarıyla birlikte tüm GitHub release listesini gösterir. Her release için **Bu sürüme geç** düğmesi tek tıkla yükseltme veya geri dönüş sağlar (indirme SHA-256 ile doğrulanır; doğrulanabilir hash'i olmayan eski sürümlerde düğme kapalıdır). Geri dönüldüğünde otomatik güncelleme kapanır, böylece launcher hemen son sürüme atlamaz. Otomatik güncelleme anahtarı, **Güncellemeleri denetle** ve güncelleme günlüğü de burada.
@@ -69,6 +70,24 @@ Oyun dizini, larp çalışma klasörü ve sabit exe adı Parametreler ekranında
 **Derleme** sekmesindeki **Derleme araçları** kartı Git, MSVC C++ Build Tools, Windows SDK shader derleyicisi (DXC) ve Rust'ı denetler. **Eksikleri tek tuşla kur** yalnızca eksik olanları kurar. **Kurulu olsa da yeniden kur / onar** kutusunu işaretleyin veya satırdaki **Yeniden kur / onar** düğmesini kullanın; araçlar zaten kuruluysa da aynı akış çalışır.
 
 Kurulum önce `winget` ile yapılır, winget yoksa resmi kurulum dosyalarına geçilir. Rust kurulduktan sonra larp reposunun sabitlediği toolchain (şu anda `1.98.1`) de yüklenir. Visual Studio Build Tools adımı birkaç GB indirir, yönetici izni (UAC) ister ve birkaç dakika sürebilir. Hiçbir şey kaldırılmaz.
+
+## Türkçe yama (Sirius Çeviri)
+
+<p align="center">
+  <img src="docs/screenshots/tr/patch.png" alt="Türkçe yama kartı" width="900">
+</p>
+
+Türkçe yama [Sirius Çeviri](https://siriusceviri.com/threads/grand-theft-auto-vi-turkce-yama-ps5-pc.20/) tarafından yapılmıştır ve bu repoda ya da launcher içinde **yoktur**. **Loglar ve araçlar → Türkçe yama** (veya **Derleme** ekranındaki hızlı çubuk / **Parametreler → Görüntü ve MFG**) bölümünü açın:
+
+1. **Türkçe yamayı indir** düğmesiyle yama zipini indirin.
+2. **Zip seç ve otomatik kur** (ya da bir klasör / iki ayrı dosya) ile seçin. Dosya penceresi İndirilenler klasöründe açılır; zip yerinde okunur ve iki dosyanın SHA-256'sı doğrulanır (bilinen paketle eşleşirse **Resmî paket doğrulandı** görünür; eşleşmeyen paket uyarıyla kabul edilir).
+3. Launcher yalnızca `winmm.dll` ve `siriusceviri.com.bin` dosyalarını `<Larp>\bin\` içine otomatik kopyalar (geçici dosya + yeniden adlandırma) ve `LARP_HOST_NAME=victory.exe` ayarını açar; böylece oyunu başlattığınızda doğrudan Türkçe açılır. Aynı adda farklı bir dosya varsa (örneğin MFG Unlocker `winmm.dll`) önce `bin\patch-backup\<zaman>\` altına yedeklenir ve uyarı verilir. Aynı dosyalara dokunulmaz.
+4. **Doğrula**, iki dosyanın da yerinde olduğunu ve `bin\tr_yama.log` dosyasının launcher'dan yapılan son başlatmadan yeni olduğunu denetler (yama yüklendiğinde bu dosyayı günceller).
+5. **Kaldır**, yalnızca bilinen ya da launcher'ın kurduğu dosyaları siler ve varsa yedeği geri koyar.
+
+Oyun ya da derleme çalışırken Kur ve Kaldır kapalıdır. `bin\mfg\winmm.dll` (MFG Unlocker) hiçbir zaman değiştirilmez.
+
+> Yama yalnızca oyun `victory.exe` adıyla çalışırsa ve `host_name::apply` NVIDIA sorgusundan önce çalışırsa açılır. Bu düzeltme 7 Aralık 2026'dan itibaren `main`'dedir ([gamingwithhomie/larp#1751](https://github.com/gamingwithhomie/larp/pull/1751)). Derleme sekmesi kaynak uyumluluğuyla birlikte indirme ve tek tıkla zip kurma düğmelerini gösterir.
 
 ## Kurulum
 
@@ -111,6 +130,7 @@ Larp-Launcher/
 │   ├── github.rs         # Repo durumu ve commit listesi
 │   ├── runner.rs         # Oyun başlatma ve larp araçları
 │   ├── installer.rs      # Tek tuşla derleme aracı kurulumu
+│   ├── patch.rs          # Türkçe yama kurucusu (kullanıcının zipi)
 │   └── ui/               # Ana ekran, derleme, parametreler, araçlar, kenar çubuğu
 ├── Cargo.toml
 ├── README.md

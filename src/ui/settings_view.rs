@@ -807,6 +807,9 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
     });
 
     ui.add_space(10.0);
+    crate::ui::patch_card::show_patch_card(app, ui);
+    ui.add_space(10.0);
+    let l = &mut app.config.launch;
 
     card(ui, Some(pal::CYAN), |ui| {
         ui.label(

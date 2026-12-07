@@ -5,3 +5,12 @@
 Thumbs.db
 Desktop.ini
 .DS_Store
+# Third-party Turkish patch (Sirius Ceviri): never embedded or committed
+GTA6_Turkce_Yama_PC_SiriusCeviri*.zip
+GTA6_Turkce_Yama_PC_SiriusCeviri*/
+winmm.dll
+siriusceviri.com.bin
+tr_yama.log
+patch-backup/
+*.larp-tmp
+release-assets-*/

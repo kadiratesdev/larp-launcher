@@ -42,6 +42,9 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             );
             ui.add_space(10.0);
 
+            // 0. Turkish patch vs. build order warning (only when the patch is installed)
+            crate::ui::patch_card::show_build_warning(app, ui);
+
             // 1. Build tools (detection + one-click install)
             show_tools_card(app, ui);
 

@@ -36,6 +36,7 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.x = 2.0;
             let tabs = [
                 (ToolsSubTab::Utilities, tr("Araçlar ve disk")),
+                (ToolsSubTab::TurkishPatch, tr("Türkçe yama")),
                 (ToolsSubTab::LegacyImport, tr("Eski yedekler")),
                 (ToolsSubTab::LogViewer, tr("Log görüntüleyici")),
                 (ToolsSubTab::ControlsIni, "controls.ini"),
@@ -65,6 +66,7 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| match app.tools_subtab {
             ToolsSubTab::Utilities => show_utilities_tab(app, ui),
+            ToolsSubTab::TurkishPatch => crate::ui::patch_card::show_patch_card(app, ui),
             ToolsSubTab::LegacyImport => show_legacy_import_tab(app, ui),
             ToolsSubTab::LogViewer => show_log_viewer_tab(app, ui),
             ToolsSubTab::ControlsIni => show_controls_ini_tab(app, ui),

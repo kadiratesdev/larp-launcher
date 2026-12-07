@@ -40,6 +40,7 @@ This is not an official larp tool. It is an independent community launcher.
 - **Profiles and parameters.** Console mode (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, skip intro, the performance overlay, display / upscaler / Reflex / HDR10, audio and memory, keyboard-mouse-DualSense settings, and custom `LARP_*` environment variables are all edited in the UI. You can import an existing `launch-mfg.ps1` or `.cmd` file and keep multiple launch profiles. `game-dir.txt` and `options.ini` can also be synced from here.
 - **Built-in tools.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader-heap (`nv-profile`) checks and applying 1024 / 2048 MB with administrator elevation, `zip-logs`, disk and cache usage, a live session log, an on-disk log viewer, and a `controls.ini` editor.
 - **One-click build tools.** The Build tab detects Git, MSVC C++ Build Tools, the Windows SDK (DXC), and Rust, and can install whatever is missing. Tools that are already present can be reinstalled or repaired, which is useful for testing the installer.
+- **Turkish patch installer (bring your own zip).** **Logs & tools → Turkish patch**, the **Build** tab quick bar, and **Settings → Display & MFG** let you download the Sirius Çeviri Turkish patch zip, pick it, and automatically install `winmm.dll` + `siriusceviri.com.bin` into `bin\` with `LARP_HOST_NAME=victory.exe` enabled. See [Turkish patch](#turkish-patch-sirius-çeviri).
 - **9 UI languages.** English, Türkçe, 中文 (简体), Español, Русский, Français, Polski, Português and Deutsch. The language follows your Windows display language on first run and can be switched instantly from the title bar or Settings. Any text missing from a translation falls back to English.
 - **Self-updating.** On startup the launcher checks the latest [GitHub release](https://github.com/kadiratesdev/larp-launcher/releases), downloads `Larp-Launcher.exe`, verifies its SHA-256 (`Larp-Launcher.exe.sha256`), swaps itself in place and restarts. It never updates while the game, a build or an install is running. Turn it off on the Versions screen.
 - **Version management.** The **Versions** tab shows the installed version, whether you are up to date, and the full GitHub release list with rendered release notes. Each release has a **Switch to this version** button for a one-click upgrade or rollback (the download is verified with SHA-256; older releases without a verifiable hash are disabled). Rolling back turns auto-update off so the launcher does not jump straight back. The auto-update switch, **Check for updates** and the update log live here too.
@@ -69,6 +70,24 @@ The game directory, larp runtime folder, and fixed exe name are set on the Setti
 On the **Build** tab, the **Build tools** card checks for Git, MSVC C++ Build Tools, the Windows SDK shader compiler (DXC), and Rust. Use **Install missing tools** to set up whatever is absent. Tick **Reinstall / repair even if already installed**, or use a per-tool **Reinstall / repair** button, to run the same flow when the tools are already present.
 
 Installation prefers `winget` and falls back to official installers if winget is missing. After Rust is installed, the toolchain pinned by the larp repo (currently `1.98.1`) is installed as well. The Visual Studio Build Tools step downloads several gigabytes, asks for administrator permission (UAC), and can take several minutes. Nothing is uninstalled.
+
+## Turkish patch (Sirius Çeviri)
+
+<p align="center">
+  <img src="docs/screenshots/en/patch.png" alt="Turkish patch card" width="900">
+</p>
+
+The Turkish patch is made by [Sirius Çeviri](https://siriusceviri.com/threads/grand-theft-auto-vi-turkce-yama-ps5-pc.20/) and is **not** included in this repository or in the launcher. Open **Logs & tools → Turkish patch** (or the quick bar on **Build**, or **Settings → Display & MFG**):
+
+1. Click **Download Turkish patch** to download the zip from the link.
+2. Click **Pick zip & auto-install** (or pick a folder / the two loose files). The file dialog opens in your Downloads folder. The zip is read in place, nothing is extracted, and both payload files are hashed (a match with the known package shows **Official package verified**; anything else is accepted with a warning).
+3. The launcher automatically copies only `winmm.dll` and `siriusceviri.com.bin` into `<Larp>\bin\` (temp file + rename) and enables `LARP_HOST_NAME=victory.exe` so the game starts in Turkish on the next launch. If a different file with the same name is already there, for example an MFG Unlocker `winmm.dll`, it is backed up to `bin\patch-backup\<timestamp>\` first and you get a warning. Identical files are left alone.
+4. **Verify** checks that both files are present and that `bin\tr_yama.log` is newer than the last launch from the launcher (the patch rewrites it when it loads).
+5. **Remove** deletes only known or launcher-installed files and restores the backup, if any.
+
+Install and Remove are disabled while the game or a build is running. `bin\mfg\winmm.dll` (MFG Unlocker) is never touched.
+
+> The patch only activates when the game runs as `victory.exe` and `host_name::apply` runs before the NVIDIA query. That fix landed in `main` on 7 December 2026 ([gamingwithhomie/larp#1751](https://github.com/gamingwithhomie/larp/pull/1751)). The Build tab shows source compatibility alongside the download and one-click zip install buttons.
 
 ## Installation
 
@@ -111,6 +130,7 @@ Larp-Launcher/
 │   ├── github.rs         # Repo status and commit list
 │   ├── runner.rs         # Game launch and larp tools
 │   ├── installer.rs      # One-click build-tool installer
+│   ├── patch.rs          # Turkish patch installer (user-supplied zip)
 │   └── ui/               # Dashboard, build, settings, tools, sidebar
 ├── Cargo.toml
 ├── README.md
