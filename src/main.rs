@@ -13,6 +13,7 @@ mod patch;
 mod runner;
 mod winchrome;
 mod theme;
+mod trainer;
 mod updater;
 mod ui;
 

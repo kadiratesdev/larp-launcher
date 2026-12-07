@@ -224,6 +224,9 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 }
             });
 
+            ui.add_space(10.0);
+            trainer_card(app, ui);
+
             if !report.other_dirs.is_empty() {
                 ui.add_space(10.0);
                 card(ui, None, |ui| {
@@ -334,4 +337,117 @@ fn pick_and_install(app: &mut LarpLauncherApp) {
     }
     let picked: Vec<PathBuf> = picked;
     app.mods.start_install(mods_dir, picked);
+}
+
+/// World Smith Trainer VI card: one-click install from the official GitHub release into mods\.
+fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    use crate::trainer;
+    app.trainer.ensure_checked(app.config.github_token.clone());
+    let st = app.trainer.status.clone();
+    let latest = app.trainer.latest.clone();
+    let up_to_date = trainer::is_latest(&st, latest.as_ref());
+    let blocked = app.is_game_running() || app.is_building();
+    let can = !blocked && !app.trainer.busy;
+    let present = st.active || !st.disabled.is_empty();
+
+    enum T {
+        Install,
+        Disable,
+        Enable,
+        Check,
+    }
+    let mut act: Option<T> = None;
+
+    card(ui, Some(pal::PINK), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            title(ui, tr("Trainer: World Smith Trainer VI"));
+            if st.active {
+                match up_to_date {
+                    Some(true) => status_pill(ui, tr("Kurulu · güncel"), pal::MINT),
+                    Some(false) => status_pill(ui, tr("Kurulu · güncelleme var"), pal::GOLD),
+                    None => status_pill(ui, tr("Kurulu"), pal::MINT),
+                }
+            } else if !st.disabled.is_empty() {
+                status_pill(ui, tr("Devre dışı (mods\\disabled)"), pal::TEXT_SECONDARY);
+            } else {
+                status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
+            }
+            if let Some(t) = &st.installed_tag {
+                status_pill(ui, t, pal::TEXT_SECONDARY);
+            }
+        });
+        ui.add_space(4.0);
+        muted(
+            ui,
+            tr("Oyun içi trainer menüsü: F8 ile açılır (kol: RB + D-pad sol). Araç spawn, teleport, god mode, silah, korumalar, ESP, polis/aranma ve daha fazlası. Resmî GitHub sürümünden indirilir, SHA-256 ile doğrulanır ve mods\\worldsmith.dll olarak konur; larp açılışta kendisi yükler."),
+        );
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            let ver = latest.as_ref().map(|r| r.tag.clone());
+            if st.active {
+                if up_to_date == Some(false) {
+                    let label = ver.as_ref().map(|v| tf!("Güncelle ({0})", v)).unwrap_or_else(|| tr("Güncelle").to_string());
+                    if ui.add_enabled(can, egui::Button::new(label)).clicked() {
+                        act = Some(T::Install);
+                    }
+                }
+                if ui.add_enabled(can, egui::Button::new(tr("Kaldır (devre dışı bırak)"))).clicked() {
+                    act = Some(T::Disable);
+                }
+            } else {
+                if !st.disabled.is_empty()
+                    && ui.add_enabled(can, egui::Button::new(tr("Etkinleştir"))).clicked()
+                {
+                    act = Some(T::Enable);
+                }
+                let label = ver.as_ref().map(|v| tf!("Kur ({0})", v)).unwrap_or_else(|| tr("Kur").to_string());
+                if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
+                    act = Some(T::Install);
+                }
+            }
+            if ui.add_enabled(!app.trainer.checking, egui::Button::new(tr("Güncellemeyi denetle"))).clicked() {
+                act = Some(T::Check);
+            }
+            if ui.button("GitHub").clicked() {
+                let _ = open::that(trainer::PAGE);
+            }
+        });
+        ui.add_space(4.0);
+        if app.trainer.checking {
+            muted(ui, tr("En yeni sürüm sorgulanıyor…"));
+        } else if let Some(r) = &latest {
+            muted(ui, tf!("En yeni sürüm: {0}", r.tag));
+        } else if let Some(e) = &app.trainer.latest_error {
+            muted(ui, tf!("Sürüm bilgisi alınamadı: {0}", e));
+        }
+        if present {
+            if let Some(sha) = &st.sha {
+                muted(ui, format!("SHA-256: {}…", &sha[..sha.len().min(16)]));
+            }
+        }
+        if blocked {
+            muted(ui, tr("Oyun veya derleme çalışırken trainer kurulamaz ve kaldırılamaz."));
+        }
+        if app.trainer.busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                muted(ui, tr("Çalışıyor…"));
+            });
+        }
+        for (is_err, line) in &app.trainer.log {
+            ui.add(egui::Label::new(egui::RichText::new(line).font(body_font(12.0)).color(if *is_err { pal::DANGER } else { pal::TEXT_BODY })).wrap());
+        }
+    });
+
+    match act {
+        Some(T::Install) => {
+            if let Some(r) = latest {
+                app.trainer.start_install(app.config.paths.clone(), r, app.config.paths.active_exe_name.clone());
+            }
+        }
+        Some(T::Disable) => app.trainer.start_disable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Enable) => app.trainer.start_enable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Check) => app.trainer.check(app.config.github_token.clone()),
+        None => {}
+    }
 }
