@@ -37,6 +37,7 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             let tabs = [
                 (ToolsSubTab::Utilities, tr("Araçlar ve disk")),
                 (ToolsSubTab::TurkishPatch, tr("Türkçe yama")),
+                (ToolsSubTab::SaveBackups, tr("Kayıt yedekleri")),
                 (ToolsSubTab::LegacyImport, tr("Eski yedekler")),
                 (ToolsSubTab::LogViewer, tr("Log görüntüleyici")),
                 (ToolsSubTab::ControlsIni, "controls.ini"),
@@ -70,6 +71,7 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ToolsSubTab::LegacyImport => show_legacy_import_tab(app, ui),
             ToolsSubTab::LogViewer => show_log_viewer_tab(app, ui),
             ToolsSubTab::ControlsIni => show_controls_ini_tab(app, ui),
+            ToolsSubTab::SaveBackups => crate::ui::extras_ui::saves_tab(app, ui),
         });
 }
 

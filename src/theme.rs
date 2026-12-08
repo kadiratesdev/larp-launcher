@@ -983,7 +983,7 @@ pub fn paint_status_header(
     painter.text(
         Pos2::new(x, rect.top() + 55.0),
         Align2::LEFT_CENTER,
-        tr("gamingwithhomie/larp için canlı derleyici ve başlatıcı"),
+        tr("larpcity/larp için canlı derleyici ve başlatıcı"),
         body_font(12.5),
         pal::TEXT_SECONDARY,
     );

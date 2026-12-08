@@ -73,6 +73,13 @@ impl LarpVersionsUi {
         }
     }
 
+    /// Load the release list once (update alerts, dashboard); later loads are explicit.
+    pub fn ensure_list(&mut self, p: &crate::config::PathConfig, token: String) {
+        if !self.loaded {
+            self.load_list(p, token, false);
+        }
+    }
+
     pub fn load_list(&mut self, p: &crate::config::PathConfig, token: String, force: bool) {
         if self.loading {
             return;
@@ -192,6 +199,8 @@ struct CachedRel {
     html_url: Option<String>,
     prerelease: bool,
     assets: Vec<CachedAsset>,
+    #[serde(default)]
+    body: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CachedAsset {
@@ -208,6 +217,7 @@ impl From<&GhRelease> for CachedRel {
             published_at: r.published_at.clone(),
             html_url: r.html_url.clone(),
             prerelease: r.prerelease,
+            body: r.body.clone(),
             assets: r
                 .assets
                 .iter()
@@ -223,7 +233,7 @@ impl From<CachedRel> for GhRelease {
             name: c.name,
             published_at: c.published_at,
             html_url: c.html_url,
-            body: None,
+            body: c.body,
             assets: c
                 .assets
                 .into_iter()
@@ -274,6 +284,29 @@ fn start_download(app: &mut LarpLauncherApp, rel: GhRelease) {
             prog.1.store(total, Ordering::Relaxed);
         })?;
         Ok(vec![tf!("{0} indirildi ve doğrulandı (larp.exe + {1} shader). Etkinleştirmek için \"Etkinleştir\"e basın.", m.tag, m.shader_files)])
+    });
+}
+
+/// One click from the update banner: download (if needed), verify, activate.
+pub fn start_install_and_activate(app: &mut LarpLauncherApp, rel: GhRelease) {
+    if let Some(r) = blocked_reason(app) {
+        app.push_toast(r, true);
+        return;
+    }
+    let p = app.config.paths.clone();
+    let tag = rel.tag_name.clone();
+    let installed = app.larp_versions.installed.iter().any(|i| i.meta.tag.eq_ignore_ascii_case(&tag));
+    app.larp_versions.run(tf!("{0} kuruluyor…", tag), move |prog| {
+        let mut lines = Vec::new();
+        if !installed {
+            let m = lv::download_and_install(&p, &rel, &|done, total| {
+                prog.0.store(done, Ordering::Relaxed);
+                prog.1.store(total, Ordering::Relaxed);
+            })?;
+            lines.push(tf!("{0} indirildi ve doğrulandı (larp.exe + {1} shader).", m.tag, m.shader_files));
+        }
+        lines.extend(lv::activate(&p, &Target::Release(tag))?);
+        Ok(lines)
     });
 }
 
@@ -348,6 +381,8 @@ pub fn show_larp_versions_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             active_card(app, ui);
+            ui.add_space(12.0);
+            crate::ui::extras_ui::shader_cache_card(app, ui);
             ui.add_space(12.0);
             releases_card(app, ui);
         });

@@ -35,7 +35,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             });
             ui.label(
                 egui::RichText::new(
-                    tr("Release beklemeden gamingwithhomie/larp reposunun en son commitini derleyin. Sabit exe adı korunur, eski sürüm sol menüde arşivlenir."),
+                    tr("Release beklemeden larpcity/larp reposunun en son commitini derleyin. Sabit exe adı korunur, eski sürüm sol menüde arşivlenir."),
                 )
                 .font(body_font(12.0))
                 .color(pal::TEXT_SECONDARY),

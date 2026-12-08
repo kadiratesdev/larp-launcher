@@ -17,6 +17,12 @@ mod trainer;
 mod optiscaler;
 mod conflicts;
 mod larp_versions;
+mod saves;
+mod crash;
+mod mod_profiles;
+mod discord;
+mod update_alerts;
+mod shader_cache;
 mod updater;
 mod ui;
 
@@ -58,7 +64,7 @@ fn maybe_github_smoke() {
     let Ok(out) = std::env::var("LARP_GH_SMOKE") else { return };
     // Does not load or save config.json. Token comes from env or `gh auth token`.
     let mut lines = Vec::new();
-    match github::fetch_repo_status("gamingwithhomie/larp", "main", "", 0) {
+    match github::fetch_repo_status("larpcity/larp", "main", "", 0) {
         Ok(st) => {
             let first = st
                 .latest_commits

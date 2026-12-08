@@ -44,6 +44,8 @@ pub struct DiskStats {
     pub data_bytes: u64,
     pub archive_bytes: u64,
     pub repo_target_bytes: u64,
+    /// %LOCALAPPDATA%\NVIDIA\DXCache (driver shader cache, keyed by exe name); 0 when absent.
+    pub nv_dxcache_bytes: u64,
 }
 
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -73,6 +75,15 @@ pub fn spawn_game(
         if !game_exe.is_file() {
             let _ = tx.send(GameEvent::Error(tf!("Oyun yürütülebilir dosyası bulunamadı: {0}\nLütfen Parametreler -> Dizinler bölümünden oyun klasörünü seçin.", game_exe.display())));
             return;
+        }
+
+        // v1.11.0: copy data\*\saves to <Larp>\save-backups\ first (originals only read).
+        if !preload_only && config.extras.save_backup_on_launch {
+            let line = match crate::saves::backup_now(&config.paths, "", config.extras.save_backup_keep) {
+                Ok(o) => format!("[launcher] {}", crate::ui::extras_ui::backup_outcome_text(&o)),
+                Err(e) => format!("[launcher] {}", tf!("Kayıt yedeği alınamadı (oyun yine de başlatılıyor): {0}", e)),
+            };
+            let _ = tx.send(GameEvent::LogLine(line));
         }
 
         let larp_dir = config.paths.larp_path();
@@ -324,5 +335,6 @@ pub fn compute_disk_stats(config: &LauncherConfig) -> DiskStats {
         data_bytes: dir_size_bytes(&config.paths.resolved_data_dir()),
         archive_bytes: dir_size_bytes(&config.paths.resolved_archive_dir()),
         repo_target_bytes: dir_size_bytes(&config.paths.source_path().join("target")),
+        nv_dxcache_bytes: crate::shader_cache::nv_dxcache_dir().map(|d| dir_size_bytes(&d)).unwrap_or(0),
     }
 }

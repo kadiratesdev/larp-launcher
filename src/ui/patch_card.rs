@@ -547,7 +547,7 @@ pub fn show_build_warning(app: &mut LarpLauncherApp, ui: &mut Ui) {
             patch::SourceFix::Missing if installed => {
                 muted(
                     ui,
-                    tr("winmm.dll, adı DllMain'de bir kez okur ve yalnızca victory.exe görürse açılır. Larp'ta host_name::apply, NVIDIA sorgusundan (menu_choices) önce çalışmalıdır. Bu düzeltme 7 Aralık 2026'dan itibaren main'dedir (gamingwithhomie/larp#1751). Yerel kaynağınızda henüz yok; Derle ile main'i çekip kurun, aksi halde yama sessiz kalabilir (tr_yama.log güncellenmez)."),
+                    tr("winmm.dll, adı DllMain'de bir kez okur ve yalnızca victory.exe görürse açılır. Larp'ta host_name::apply, NVIDIA sorgusundan (menu_choices) önce çalışmalıdır. Bu düzeltme 7 Aralık 2026'dan itibaren main'dedir (larpcity/larp#1751). Yerel kaynağınızda henüz yok; Derle ile main'i çekip kurun, aksi halde yama sessiz kalabilir (tr_yama.log güncellenmez)."),
                 );
                 ui.add_space(2.0);
                 if ui.link(tr("PR #1751'i aç")).clicked() {

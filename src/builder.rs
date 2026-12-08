@@ -112,6 +112,19 @@ fn run_capture(program: &str, args: &[&str], cwd: Option<&Path>) -> Option<Strin
     }
 }
 
+/// v1.11.0 startup migration of the source copy: if `origin` still points at the old
+/// `gamingwithhomie/larp`, `git remote set-url origin` to `larpcity/larp`. Only the URL changes;
+/// the checkout, branches and local state stay. Returns `(old, new)` when it changed something.
+pub fn migrate_origin_remote(source_dir: &Path) -> Option<(String, String)> {
+    if !source_dir.join(".git").exists() {
+        return None;
+    }
+    let old = run_capture("git", &["remote", "get-url", "origin"], Some(source_dir))?;
+    let new = crate::config::migrated_repo_ref(&old)?;
+    run_capture("git", &["remote", "set-url", "origin", &new], Some(source_dir))?;
+    Some((old, new))
+}
+
 pub fn detect_dxc_path(override_path: &str) -> Option<PathBuf> {
     if !override_path.trim().is_empty() {
         let p = PathBuf::from(override_path.trim());
@@ -588,4 +601,36 @@ fn build_cargo_command(source_dir: &Path, build: &BuildConfig) -> Command {
         cmd.env("LARP_DXC_JOBS", build.dxc_jobs.trim());
     }
     cmd
+}
+
+#[cfg(test)]
+mod origin_migration_tests {
+    use super::*;
+
+    /// Needs git on PATH (skipped otherwise). Only `origin`'s URL changes; HEAD and files stay.
+    #[test]
+    fn origin_remote_set_url_only() {
+        if run_capture("git", &["--version"], None).is_none() {
+            eprintln!("git missing, skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("larp-origin-mig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = format!("https://github.com/{}/larp.git", "gamingwithhomie");
+        assert!(run_capture("git", &["init", "-q"], Some(&dir)).is_some());
+        std::fs::write(dir.join("local.txt"), "keep").unwrap();
+        assert!(run_capture("git", &["remote", "add", "origin", &old], Some(&dir)).is_some());
+        let (was, now) = migrate_origin_remote(&dir).expect("migrated");
+        assert_eq!(was, old);
+        assert_eq!(now, "https://github.com/larpcity/larp.git");
+        assert_eq!(run_capture("git", &["remote", "get-url", "origin"], Some(&dir)).as_deref(), Some(now.as_str()));
+        assert_eq!(std::fs::read_to_string(dir.join("local.txt")).unwrap(), "keep");
+        // Second run: nothing to do. A fork URL is never touched.
+        assert!(migrate_origin_remote(&dir).is_none());
+        run_capture("git", &["remote", "set-url", "origin", "https://github.com/me/larp.git"], Some(&dir));
+        assert!(migrate_origin_remote(&dir).is_none());
+        assert!(migrate_origin_remote(&dir.join("nope")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

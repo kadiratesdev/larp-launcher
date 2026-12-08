@@ -55,6 +55,7 @@ pub enum ToolsSubTab {
     LegacyImport,
     LogViewer,
     ControlsIni,
+    SaveBackups,
 }
 
 pub struct ToastMessage {
@@ -105,6 +106,7 @@ pub struct LarpLauncherApp {
     pub trainer: crate::trainer::TrainerUi,
     pub optiscaler: crate::optiscaler::OptiUi,
     pub larp_versions: crate::ui::larp_versions_view::LarpVersionsUi,
+    pub extras: crate::ui::extras_ui::ExtrasState,
     /// Conflict check (clashing options), refreshed every few seconds.
     pub conflict_facts: crate::conflicts::Facts,
     pub conflict_hits: Vec<crate::conflicts::Hit>,
@@ -211,6 +213,7 @@ impl LarpLauncherApp {
                 "legacy" => ToolsSubTab::LegacyImport,
                 "logs" => ToolsSubTab::LogViewer,
                 "controlsini" => ToolsSubTab::ControlsIni,
+                "saves" => ToolsSubTab::SaveBackups,
                 _ => ToolsSubTab::Utilities,
             },
 
@@ -245,6 +248,7 @@ impl LarpLauncherApp {
             trainer: crate::trainer::TrainerUi::default(),
             optiscaler: crate::optiscaler::OptiUi::default(),
             larp_versions: crate::ui::larp_versions_view::LarpVersionsUi::default(),
+            extras: Default::default(),
             conflict_facts: crate::conflicts::Facts::default(),
             conflict_hits: Vec::new(),
             conflict_at: None,
@@ -300,6 +304,16 @@ impl LarpLauncherApp {
             }
         }
         updater::cleanup_old();
+        // v1.11.0: the larp repo moved to larpcity/larp; repoint the source copy's origin
+        // (set-url only: no re-clone, checkout and local state untouched).
+        {
+            let src = app.config.paths.source_path();
+            thread::spawn(move || {
+                if let Some((old, new)) = crate::builder::migrate_origin_remote(&src) {
+                    eprintln!("origin remote: {old} -> {new}");
+                }
+            });
+        }
 
         app.refresh_toolchain();
         app.refresh_disk_stats();
@@ -735,12 +749,14 @@ impl LarpLauncherApp {
         self.game_stop = Some(Arc::clone(&stop));
 
         crate::patch::record_launch(&crate::patch::state_dir());
+        crate::ui::extras_ui::on_launch(self);
         spawn_game(self.config.clone(), preload_only, tx, stop);
     }
 
     pub fn stop_game(&mut self) {
         if let Some(ref flag) = self.game_stop {
             flag.store(true, Ordering::Relaxed);
+            self.extras.stop_requested = true;
             self.push_toast(tr("Oyun süreci sonlandırılıyor..."), false);
         }
     }
@@ -888,10 +904,20 @@ impl LarpLauncherApp {
                 && crate::github::blocked_until() <= crate::github::now_ts()
             {
                 self.check_github_updates();
+                if self.config.extras.update_alerts {
+                    let token = self.config.github_token.clone();
+                    self.larp_versions.load_list(&self.config.paths, token, false);
+                }
             }
         }
 
         self.poll_update(ctx);
+        if let Some((msg, is_err)) = self.extras.poll() {
+            self.push_toast(msg, is_err);
+        }
+        if self.extras.busy() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
 
         // 1c. Turkish patch: keep the bin\ status fresh and drain finished jobs
         let patch_bin = crate::mods::patch_dir(&self.config.paths);
@@ -1039,6 +1065,7 @@ impl LarpLauncherApp {
                 } => {
                     self.game_running_pid = Some(pid);
                     self.game_started_at = Some(Instant::now());
+                    crate::ui::extras_ui::on_started(self, preload_only);
                     self.push_toast(
                         if preload_only {
                             tf!("Pipeline Preload başladı (PID {0})...", pid)
@@ -1072,10 +1099,12 @@ impl LarpLauncherApp {
                         tf!("Oyun kapandı (çıkış kodu: {0}, süre: {1} sn).", format!("{:?}", exit_code), format!("{:.1}", elapsed_secs))
                     };
                     self.push_toast(msg, exit_code.is_some_and(|c| c != 0));
+                    crate::ui::extras_ui::on_finished(self, Some((exit_code, elapsed_secs as f64, preload_only)));
                 }
                 GameEvent::Error(e) => {
                     game_finished = true;
                     self.push_toast(e, true);
+                    crate::ui::extras_ui::on_finished(self, None);
                 }
             }
         }

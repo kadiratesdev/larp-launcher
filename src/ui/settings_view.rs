@@ -103,6 +103,8 @@ pub fn show_settings_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
         .show(ui, |ui| match app.settings_subtab {
             SettingsSubTab::Directories => {
                 changed |= show_directories_tab(app, ui);
+                ui.add_space(10.0);
+                crate::ui::extras_ui::settings_card(app, ui);
             }
             SettingsSubTab::ConsolePerf => {
                 changed |= show_console_perf_tab(app, ui);

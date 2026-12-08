@@ -34,8 +34,8 @@ pub const BACKUP_DIR: &str = "patch-backup";
 pub const OFFICIAL_ZIP_NAME: &str = "GTA6_Turkce_Yama_PC_SiriusCeviri_2026-11-28.zip";
 pub const THREAD_URL: &str = "https://siriusceviri.com/threads/grand-theft-auto-vi-turkce-yama-ps5-pc.20/";
 pub const DRIVE_DOWNLOAD_URL: &str = "https://drive.google.com/file/d/1ikYGQSiRC5ej3mG0WXhwyV8cLVi-oAVD/view?usp=sharing";
-pub const PR_URL: &str = "https://github.com/gamingwithhomie/larp/pull/1751";
-/// Merge commit of gamingwithhomie/larp#1751 (host_name::apply before menu_choices).
+pub const PR_URL: &str = "https://github.com/larpcity/larp/pull/1751";
+/// Merge commit of larpcity/larp#1751 (host_name::apply before menu_choices).
 pub const FIX_COMMIT: &str = "bf53ca5d0a249dcb73e5353830d1493288cc82ad";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

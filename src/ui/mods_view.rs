@@ -118,6 +118,9 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
             ui.add_space(10.0);
 
+            crate::ui::extras_ui::mod_profiles_card(app, ui);
+            ui.add_space(10.0);
+
             // 2. Installed mods
             card(ui, None, |ui| {
                 ui.horizontal(|ui| {

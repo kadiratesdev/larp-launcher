@@ -9,7 +9,7 @@
 <h1 align="center">Larp Launcher</h1>
 
 <p align="center">
-  <strong>gamingwithhomie/larp</strong> için canlı kaynak derleyici, sürüm arşivi ve oyun başlatıcı.
+  <strong>larpcity/larp</strong> için canlı kaynak derleyici, sürüm arşivi ve oyun başlatıcı.
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows">
 </p>
 
-Larp Launcher, [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) deposunu izler, seçtiğiniz dal veya pull request'ten oyunu derler, önceki sürümleri arşivler ve oyunu doğrudan başlatır. `.cmd` veya `.ps1` dosyasına gerek kalmaz; dizinler, `LARP_*` parametreleri ve profiller arayüzden yönetilir.
+Larp Launcher, [larpcity/larp](https://github.com/larpcity/larp) deposunu izler, seçtiğiniz dal veya pull request'ten oyunu derler, önceki sürümleri arşivler ve oyunu doğrudan başlatır. `.cmd` veya `.ps1` dosyasına gerek kalmaz; dizinler, `LARP_*` parametreleri ve profiller arayüzden yönetilir.
 
 Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağımsız bir başlatıcıdır.
 
@@ -34,7 +34,7 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 
 ## Özellikler
 
-- **Canlı kaynak derleme.** Release beklemeden [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) deposunun `main`, `amd-test` veya istediğiniz bir PR numarasından son commit'i çeker ve artımlı `cargo` derlemesiyle binary üretir. İsterseniz derlemeden önce `cargo test --workspace` çalıştırılabilir; üretilen replacement shader'lar `bin\shader-replace` klasörüne senkronize edilebilir.
+- **Canlı kaynak derleme.** Release beklemeden [larpcity/larp](https://github.com/larpcity/larp) deposunun `main`, `amd-test` veya istediğiniz bir PR numarasından son commit'i çeker ve artımlı `cargo` derlemesiyle binary üretir. İsterseniz derlemeden önce `cargo test --workspace` çalıştırılabilir; üretilen replacement shader'lar `bin\shader-replace` klasörüne senkronize edilebilir.
 - **Sabit exe adı, korunan pipeline önbelleği.** Yeni build her zaman seçtiğiniz sabit adla (ör. `larp-tr.exe`) kurulur. D3D12 / NVIDIA shader ve pipeline önbellekleri, `nv-profile` ayarı, MFG Unlocker ve Türkçe yama (`winmm.dll` / `victory.exe` host) bozulmadan kalır. Cargo `target` klasörü de korunur, sonraki güncellemeler daha hızlı derlenir.
 - **Sürüm arşivi.** Her yeni derlemeden önce mevcut aktif binary SHA-256 ile doğrulanıp arşivlenir. Sol menüden eski bir sürüme tek tıkla dönebilir, etiket ekleyebilir, sabitleyebilir veya silebilirsiniz. Eski `larp-tr-prev*.exe` yedekleri de içeri aktarılabilir.
 - **Profiller ve parametreler.** Konsol modu (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, intro atlama, performans paneli, görüntü / upscaler / Reflex / HDR10, ses ve bellek, klavye-fare-DualSense ayarları ve özel `LARP_*` ortam değişkenleri arayüzden düzenlenir. Mevcut `launch-mfg.ps1` veya `.cmd` dosyasından içe aktarma ve birden fazla başlatma profili desteklenir. `game-dir.txt` ve `options.ini` de buradan senkronize edilebilir.
@@ -88,7 +88,7 @@ Türkçe yama [Sirius Çeviri](https://siriusceviri.com/threads/grand-theft-auto
 
 Oyun ya da derleme çalışırken Kur ve Kaldır kapalıdır. `bin\mfg\winmm.dll` (MFG Unlocker) hiçbir zaman değiştirilmez.
 
-> Yama yalnızca oyun `victory.exe` adıyla çalışırsa ve `host_name::apply` NVIDIA sorgusundan önce çalışırsa açılır. Bu düzeltme 7 Aralık 2026'dan itibaren `main`'dedir ([gamingwithhomie/larp#1751](https://github.com/gamingwithhomie/larp/pull/1751)). Derleme sekmesi kaynak uyumluluğuyla birlikte indirme ve tek tıkla zip kurma düğmelerini gösterir.
+> Yama yalnızca oyun `victory.exe` adıyla çalışırsa ve `host_name::apply` NVIDIA sorgusundan önce çalışırsa açılır. Bu düzeltme 7 Aralık 2026'dan itibaren `main`'dedir ([larpcity/larp#1751](https://github.com/larpcity/larp/pull/1751)). Derleme sekmesi kaynak uyumluluğuyla birlikte indirme ve tek tıkla zip kurma düğmelerini gösterir.
 
 ## Mods klasörü
 
@@ -151,7 +151,7 @@ Larp-Launcher/
 
 ## Teşekkür
 
-- [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) — bu başlatıcının derlediği ve çalıştırdığı proje
+- [larpcity/larp](https://github.com/larpcity/larp) — bu başlatıcının derlediği ve çalıştırdığı proje
 - [Inter](https://github.com/rsms/inter) yazı tipi, [SIL Open Font License](assets/fonts/Inter-LICENSE.txt) altında
 
 ## Uyarı

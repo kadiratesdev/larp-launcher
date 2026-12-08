@@ -48,7 +48,7 @@ fn releases_dir(p: &PathConfig) -> PathBuf {
 pub fn source_dir(p: &PathConfig) -> PathBuf {
     store_dir(p).join(SOURCE)
 }
-fn state_path(p: &PathConfig) -> PathBuf {
+pub fn state_path(p: &PathConfig) -> PathBuf {
     store_dir(p).join("state.json")
 }
 /// `bin\shader-replace` (or the configured folder); None when shader sync is switched off ("0").

@@ -9,7 +9,7 @@
 <h1 align="center">Larp Launcher</h1>
 
 <p align="center">
-  A live source builder, version archive, and game launcher for <strong>gamingwithhomie/larp</strong>.
+  A live source builder, version archive, and game launcher for <strong>larpcity/larp</strong>.
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows">
 </p>
 
-Larp Launcher watches the [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) repository, builds the game from the branch or pull request you choose, archives previous versions, and launches the game directly. No `.cmd` or `.ps1` script is required; directories, `LARP_*` parameters, and profiles are all managed from the UI.
+Larp Launcher watches the [larpcity/larp](https://github.com/larpcity/larp) repository, builds the game from the branch or pull request you choose, archives previous versions, and launches the game directly. No `.cmd` or `.ps1` script is required; directories, `LARP_*` parameters, and profiles are all managed from the UI.
 
 This is not an official larp tool. It is an independent community launcher.
 
@@ -34,7 +34,7 @@ This is not an official larp tool. It is an independent community launcher.
 
 ## Features
 
-- **Live source builds.** Without waiting for a release, it fetches the latest commit from [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) on `main`, `amd-test`, or any pull request number you enter, then produces the binary with an incremental `cargo` build. Optionally it can run `cargo test --workspace` before building, and sync compiled replacement shaders into `bin\shader-replace`.
+- **Live source builds.** Without waiting for a release, it fetches the latest commit from [larpcity/larp](https://github.com/larpcity/larp) on `main`, `amd-test`, or any pull request number you enter, then produces the binary with an incremental `cargo` build. Optionally it can run `cargo test --workspace` before building, and sync compiled replacement shaders into `bin\shader-replace`.
 - **Fixed exe name, preserved pipeline cache.** Each new build is always installed under the name you chose (for example `larp-tr.exe`). D3D12 / NVIDIA shader and pipeline caches, the `nv-profile` setting, MFG Unlocker, and the Turkish patch (`winmm.dll` / `victory.exe` host) stay intact. The Cargo `target` directory is also kept, so later updates compile faster.
 - **Version archive.** Before every new build, the current active binary is verified with SHA-256 and archived. From the sidebar you can switch back to an older version in one click, add a label, pin it, or delete it. Legacy `larp-tr-prev*.exe` backups can be imported as well.
 - **Profiles and parameters.** Console mode (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, skip intro, the performance overlay, display / upscaler / Reflex / HDR10, audio and memory, keyboard-mouse-DualSense settings, and custom `LARP_*` environment variables are all edited in the UI. You can import an existing `launch-mfg.ps1` or `.cmd` file and keep multiple launch profiles. `game-dir.txt` and `options.ini` can also be synced from here.
@@ -88,7 +88,7 @@ The Turkish patch is made by [Sirius Çeviri](https://siriusceviri.com/threads/g
 
 Install and Remove are disabled while the game or a build is running. `bin\mfg\winmm.dll` (MFG Unlocker) is never touched.
 
-> The patch only activates when the game runs as `victory.exe` and `host_name::apply` runs before the NVIDIA query. That fix landed in `main` on 7 December 2026 ([gamingwithhomie/larp#1751](https://github.com/gamingwithhomie/larp/pull/1751)). The Build tab shows source compatibility alongside the download and one-click zip install buttons.
+> The patch only activates when the game runs as `victory.exe` and `host_name::apply` runs before the NVIDIA query. That fix landed in `main` on 7 December 2026 ([larpcity/larp#1751](https://github.com/larpcity/larp/pull/1751)). The Build tab shows source compatibility alongside the download and one-click zip install buttons.
 
 ## Mods folder
 
@@ -151,7 +151,7 @@ Larp-Launcher/
 
 ## Credits
 
-- [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) — the project this launcher builds and runs
+- [larpcity/larp](https://github.com/larpcity/larp) — the project this launcher builds and runs
 - The [Inter](https://github.com/rsms/inter) font, under the [SIL Open Font License](assets/fonts/Inter-LICENSE.txt)
 
 ## Disclaimer

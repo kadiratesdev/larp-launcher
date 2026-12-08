@@ -144,6 +144,33 @@ impl Default for PathConfig {
     }
 }
 
+/// The larp repository (moved from the old owner `gamingwithhomie` to `larpcity` in Dec 2026).
+pub const LARP_REPO_URL: &str = "https://github.com/larpcity/larp.git";
+pub const LARP_REPO_SLUG: &str = "larpcity/larp";
+const LEGACY_REPO_OWNER: &str = "gamingwithhomie";
+
+/// `gamingwithhomie/larp` (old) -> `larpcity/larp`, for a slug or any GitHub URL form
+/// (https, `.git` or not, ssh `git@github.com:`). `None` when the value is not the old repo.
+pub fn migrated_repo_ref(value: &str) -> Option<String> {
+    let v = value.trim();
+    let lower = v.to_ascii_lowercase();
+    let old = format!("{LEGACY_REPO_OWNER}/larp");
+    if lower == old || lower == format!("{old}.git") {
+        return Some(LARP_REPO_SLUG.to_string());
+    }
+    for prefix in ["https://github.com/", "http://github.com/", "https://www.github.com/", "git@github.com:", "ssh://git@github.com/"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let rest = rest.trim_end_matches('/');
+            if rest == old || rest == format!("{old}.git") {
+                let keep_git = rest.ends_with(".git");
+                let base = if prefix.starts_with("http") { "https://github.com/" } else { prefix };
+                return Some(format!("{base}{LARP_REPO_SLUG}{}", if keep_git { ".git" } else { "" }));
+            }
+        }
+    }
+    None
+}
+
 /// Default game exe name when nothing is found in `bin\`.
 pub const DEFAULT_EXE_NAME: &str = "larp.exe";
 
@@ -315,8 +342,8 @@ pub struct BuildConfig {
 impl Default for BuildConfig {
     fn default() -> Self {
         Self {
-            repo_url: "https://github.com/gamingwithhomie/larp.git".to_string(),
-            repo_slug: "gamingwithhomie/larp".to_string(),
+            repo_url: LARP_REPO_URL.to_string(),
+            repo_slug: LARP_REPO_SLUG.to_string(),
             branch: "main".to_string(),
             pr_number: String::new(),
             profile: BuildProfile::Release,
@@ -524,6 +551,52 @@ pub struct LauncherConfig {
     pub github_token: String,
     /// Check GitHub releases at startup and update the launcher itself.
     pub auto_update: bool,
+    /// v1.11.0: update alerts, save backups, Discord, mod profiles.
+    pub extras: ExtrasConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ModProfile {
+    pub name: String,
+    /// Module file names (`.dll` / `.asi`) that are enabled in `mods\`; every other module goes
+    /// to `mods\disabled\`.
+    pub enabled: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExtrasConfig {
+    /// Show a banner for new larp releases / new main commits.
+    pub update_alerts: bool,
+    /// Release tag the user dismissed ("Gösterme").
+    pub dismissed_release: String,
+    /// Remote main head SHA the user dismissed.
+    pub dismissed_commit: String,
+    /// Copy data\*\saves to <Larp>\save-backups\ before each launch.
+    pub save_backup_on_launch: bool,
+    /// How many launcher backups to keep (older launcher backups are pruned).
+    pub save_backup_keep: u32,
+    /// Discord Rich Presence (off by default).
+    pub discord_rpc: bool,
+    /// Discord application client ID (created by the user in the Discord developer portal).
+    pub discord_client_id: String,
+    pub mod_profiles: Vec<ModProfile>,
+}
+
+impl Default for ExtrasConfig {
+    fn default() -> Self {
+        Self {
+            update_alerts: true,
+            dismissed_release: String::new(),
+            dismissed_commit: String::new(),
+            save_backup_on_launch: true,
+            save_backup_keep: 10,
+            discord_rpc: false,
+            discord_client_id: String::new(),
+            mod_profiles: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -580,6 +653,7 @@ impl Default for LauncherConfig {
             window: WindowState::default(),
             github_token: String::new(),
             auto_update: true,
+            extras: ExtrasConfig::default(),
         }
     }
 }
@@ -600,6 +674,15 @@ impl LauncherConfig {
         let before = self.launch.custom_env.len();
         self.launch.custom_env.retain(|c| !c.key.trim().eq_ignore_ascii_case(NEVER_PASSED_ENV));
         changed |= self.launch.custom_env.len() != before;
+        // v1.11.0: the larp repo moved to larpcity/larp.
+        if let Some(new) = migrated_repo_ref(&self.build.repo_url) {
+            self.build.repo_url = new;
+            changed = true;
+        }
+        if let Some(new) = migrated_repo_ref(&self.build.repo_slug) {
+            self.build.repo_slug = new;
+            changed = true;
+        }
         changed
     }
 
@@ -1272,6 +1355,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repo_url_migrates_to_larpcity() {
+        let old = ["gamingwithhomie", "larp"].join("/");
+        assert_eq!(migrated_repo_ref(&format!("https://github.com/{old}.git")).as_deref(), Some("https://github.com/larpcity/larp.git"));
+        assert_eq!(migrated_repo_ref(&format!("https://github.com/{old}")).as_deref(), Some("https://github.com/larpcity/larp"));
+        assert_eq!(migrated_repo_ref(&format!("HTTPS://GitHub.com/{old}/")).as_deref(), Some("https://github.com/larpcity/larp"));
+        assert_eq!(migrated_repo_ref(&format!("git@github.com:{old}.git")).as_deref(), Some("git@github.com:larpcity/larp.git"));
+        assert_eq!(migrated_repo_ref(&old).as_deref(), Some("larpcity/larp"));
+        // Not the old repo: untouched.
+        assert_eq!(migrated_repo_ref("https://github.com/larpcity/larp.git"), None);
+        assert_eq!(migrated_repo_ref("https://github.com/someone/larp.git"), None);
+        assert_eq!(migrated_repo_ref(&format!("https://github.com/{old}-fork.git")), None);
+        assert_eq!(migrated_repo_ref("https://example.com/gamingwithhomie/larp.git"), None);
+
+        let mut cfg = LauncherConfig::default();
+        cfg.build.repo_url = format!("https://github.com/{old}.git");
+        cfg.build.repo_slug = old.clone();
+        assert!(cfg.migrate());
+        assert_eq!(cfg.build.repo_url, LARP_REPO_URL);
+        assert_eq!(cfg.build.repo_slug, LARP_REPO_SLUG);
+        // A custom fork the user set stays.
+        cfg.build.repo_url = "https://github.com/me/larp.git".into();
+        cfg.migrate();
+        assert_eq!(cfg.build.repo_url, "https://github.com/me/larp.git");
+    }
+
+    #[test]
     fn default_env_contains_mfg_and_audio_switches() {
         let cfg = LauncherConfig {
             paths: PathConfig {
@@ -1288,6 +1397,7 @@ mod tests {
             window: WindowState::default(),
             github_token: String::new(),
             auto_update: true,
+            extras: ExtrasConfig::default(),
         };
         let env = cfg.build_env_map(false);
         assert_eq!(env.get("LARP_HOST_NAME").map(String::as_str), Some("victory.exe"));
