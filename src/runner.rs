@@ -240,6 +240,11 @@ pub fn run_larp_utility(
     }
     let mut cmd = hidden_command(exe_path);
     cmd.current_dir(larp_dir);
+    for (k, _) in std::env::vars() {
+        if k.starts_with("LARP_") {
+            cmd.env_remove(&k);
+        }
+    }
     for (k, v) in env_map {
         cmd.env(k, v);
     }

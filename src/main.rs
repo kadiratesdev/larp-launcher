@@ -16,6 +16,7 @@ mod theme;
 mod trainer;
 mod optiscaler;
 mod conflicts;
+mod larp_versions;
 mod updater;
 mod ui;
 

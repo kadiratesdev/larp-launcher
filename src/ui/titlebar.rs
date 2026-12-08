@@ -61,6 +61,7 @@ pub fn show_titlebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                 NavTab::Mods => tr("Modlar"),
                 NavTab::Tools => tr("Loglar ve araçlar"),
                 NavTab::Versions => tr("Sürümler"),
+                NavTab::LarpVersions => tr("Oyun sürümleri"),
             };
             ui.painter().text(
                 Pos2::new(x, bar.center().y),

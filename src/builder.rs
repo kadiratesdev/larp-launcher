@@ -76,6 +76,9 @@ pub struct BuildOutcome {
     pub shaders_copied: usize,
     pub shaders_skipped: usize,
     pub elapsed_secs: f32,
+    /// Set when a larp release was the active version: the build went to the source slot
+    /// (`versions\source\`) and bin\ was not touched.
+    pub kept_for_release: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -485,6 +488,11 @@ fn execute_pipeline(
         branch.to_string()
     };
 
+    // An activated larp release is never overwritten by the source builder: the build is kept in
+    // the source slot until the user switches back to "Kaynak derlemesi".
+    let release_active = crate::larp_versions::current(paths)
+        .active_release()
+        .map(str::to_string);
     let archived_entry = archive_and_deploy_new_build(
         &compiled_exe,
         &archive_dir,
@@ -495,7 +503,25 @@ fn execute_pipeline(
         &commit_date,
         build.profile.short_name(),
         &mut manifest,
+        release_active.is_none(),
     )?;
+    if let Some(tag) = &release_active {
+        let src_shaders = source_dir.join("target").join("shader-replace");
+        let shaders = (build.sync_shader_replace && paths.shader_replace_dir.trim() != "0" && src_shaders.is_dir())
+            .then_some(src_shaders.as_path());
+        let (c, s) = crate::larp_versions::store_source_build(paths, &compiled_exe, shaders)?;
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[VERSIONS] {}",
+            tf!("Aktif sürüm {0} olduğu için derleme oyuna kurulmadı; kaynak derlemesi olarak saklandı ({1}). Shader: {2} yeni / {3} güncel.", tag, crate::larp_versions::source_dir(paths).display(), c, s)
+        )));
+        return Ok(BuildOutcome {
+            archived_entry,
+            shaders_copied: c,
+            shaders_skipped: s,
+            elapsed_secs: started.elapsed().as_secs_f32(),
+            kept_for_release: release_active,
+        });
+    }
 
     let _ = tx.send(BuildEvent::Log(format!(
         "[DEPLOY] {} -> {} ({})",
@@ -532,6 +558,7 @@ fn execute_pipeline(
         shaders_copied,
         shaders_skipped,
         elapsed_secs: started.elapsed().as_secs_f32(),
+        kept_for_release: None,
     })
 }
 

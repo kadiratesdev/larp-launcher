@@ -4,15 +4,15 @@
 //! [`evaluate`]. Nothing here changes a file by itself: a resolution is a button the user presses.
 //!
 //! Evidence (larp upstream `cb5d7f6`, OptiScaler 0.9.5 source, the user's logs of 2026-12-08):
-//! * larp's own frame generation (`frame_generation` in `data\<title>\settings.ini`, overridden by
-//!   `LARP_FRAME_GENERATION`) was on (2x, FSR) while OptiScaler had `FGInput=Upscaler`,
-//!   `FGOutput=FSRFG`, `Enabled=true`. OptiScaler.log: "Frame count jumped too much" (15 times).
+//! * OptiScaler frame generation (OptiFG) plus MFG Unlocker = two frame generators on one swapchain.
+//! * larp's own frame generation (`LARP_FRAME_GENERATION`) is deliberately NOT part of any rule
+//!   (v1.10.0): the user found that turning it off also stops OptiScaler from generating frames, so
+//!   the launcher stays out of that parameter entirely and never sets or forces it.
 //! * larp `mods::load_mods` returns at once when `LARP_NO_MODS=1`, so no `mods\` mod is loaded.
 //! * OptiScaler as a proxy (`bin\dxgi.dll` ...) plus `mods\optiscaler.dll` = two copies.
 
 use crate::config::LauncherConfig;
 use crate::i18n::tr;
-use crate::tf;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -30,10 +30,10 @@ pub struct Facts {
     pub optiscaler_fg_text: String,
     /// Other OptiScaler copies that load as a proxy (`bin\dxgi.dll` ...).
     pub optiscaler_other_copies: Vec<PathBuf>,
-    /// larp's own frame generation is on.
-    pub larp_fg: bool,
-    /// Where that came from, for messages.
-    pub larp_fg_source: String,
+    /// A larp release is active but `bin\<exe>` was replaced after the switch.
+    pub version_changed: bool,
+    /// Tag of the active larp release (for messages).
+    pub version_tag: String,
     /// Launcher: MFG Unlocker on.
     pub mfg_unlocker: bool,
     /// Launcher: `LARP_NO_MODS=1`.
@@ -68,39 +68,6 @@ pub fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Top-level `key = value` of larp's settings.ini (no sections).
-fn flat_ini_value(text: &str, key: &str) -> Option<String> {
-    for raw in text.lines() {
-        let t = raw.trim().trim_start_matches('\u{feff}').trim();
-        if t.starts_with(';') || t.starts_with('#') || t.starts_with('[') {
-            continue;
-        }
-        if let Some((k, v)) = t.split_once('=') {
-            if k.trim().eq_ignore_ascii_case(key) {
-                return Some(v.trim().to_string());
-            }
-        }
-    }
-    None
-}
-
-pub(crate) fn fg_multiplier_on(v: &str) -> Option<bool> {
-    let v = v.trim().to_ascii_lowercase();
-    match v.as_str() {
-        "" | "auto" | "default" => None,
-        "off" | "0" => Some(false),
-        _ => Some(true),
-    }
-}
-
-/// larp settings.ini files: `<data>\<TITLEID>\settings.ini`.
-fn larp_settings_files(cfg: &LauncherConfig) -> Vec<PathBuf> {
-    let data = cfg.paths.resolved_data_dir();
-    fs::read_dir(data)
-        .map(|rd| rd.flatten().map(|e| e.path().join("settings.ini")).filter(|p| p.is_file()).collect())
-        .unwrap_or_default()
-}
-
 pub fn gather(cfg: &LauncherConfig) -> Facts {
     let p = &cfg.paths;
     let mods = crate::mods::mods_dir(p);
@@ -122,24 +89,11 @@ pub fn gather(cfg: &LauncherConfig) -> Facts {
     }
     f.optiscaler_other_copies = crate::optiscaler::other_copies(p);
 
-    // larp FG: launcher env wins, else settings.ini, else off.
     let l = &cfg.launch;
-    if let Some(on) = fg_multiplier_on(&l.frame_generation) {
-        f.larp_fg = on;
-        f.larp_fg_source = tf!("launcher LARP_FRAME_GENERATION={0}", l.frame_generation.trim());
-    } else {
-        for s in larp_settings_files(cfg) {
-            if let Some(v) = read_text(&s).and_then(|t| flat_ini_value(&t, "frame_generation")) {
-                if let Some(on) = fg_multiplier_on(&v) {
-                    f.larp_fg = on;
-                    f.larp_fg_source = tf!("settings.ini frame_generation={0}", v);
-                    break;
-                }
-            }
-        }
-        if f.larp_fg_source.is_empty() {
-            f.larp_fg_source = tr("varsayılan (kapalı)").to_string();
-        }
+    let st = crate::larp_versions::load_state(p);
+    if let Some(tag) = st.active_release() {
+        f.version_tag = tag.to_string();
+        f.version_changed = crate::larp_versions::deployed_changed(p);
     }
 
     f.mfg_unlocker = l.mfg_unlocker;
@@ -174,8 +128,6 @@ pub enum Severity {
 /// What a resolution button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fix {
-    /// Set launcher `LARP_FRAME_GENERATION=off`.
-    LarpFgOff,
     /// Turn launcher MFG Unlocker off.
     MfgOff,
     /// Turn launcher `LARP_NO_MODS` off.
@@ -196,16 +148,6 @@ pub struct Rule {
 
 pub const RULES: &[Rule] = &[
     Rule {
-        id: "optifg_vs_larp_fg",
-        severity: Severity::Block,
-        message: "OptiScaler kare üretimi (OptiFG) ile larp'ın kendi kare üretimi birlikte açık. OptiFG her kareyi atlıyor (\"Frame count jumped too much\"). Birini kapatın.",
-        fixes: &[
-            (Fix::LarpFgOff, "larp kare üretimini kapat (LARP_FRAME_GENERATION=off)"),
-            (Fix::OptiScalerDisable, "OptiScaler'ı devre dışı bırak"),
-        ],
-        detect: |f| f.optiscaler_active && f.optiscaler_fg && f.larp_fg,
-    },
-    Rule {
         id: "optifg_vs_mfg",
         severity: Severity::Block,
         message: "OptiScaler kare üretimi (OptiFG) ile MFG Unlocker birlikte açık: iki kare üretimi üst üste biner. Birini kapatın.",
@@ -225,6 +167,13 @@ pub const RULES: &[Rule] = &[
         message: "LARP_NO_MODS=1 açık: mods\\ içindeki modlar (Türkçe yama, trainer, OptiScaler) yüklenmeyecek.",
         fixes: &[(Fix::NoModsOff, "Modları aç (LARP_NO_MODS kapat)")],
         detect: |f| f.no_mods && !f.active_mods.is_empty(),
+    },
+    Rule {
+        id: "version_exe_changed",
+        severity: Severity::Warn,
+        message: "Seçili oyun sürümü ile bin içindeki oyun exe'si uyuşmuyor: exe son geçişten sonra elle değiştirilmiş. Oyun sürümleri sayfasından istediğiniz sürümü yeniden etkinleştirin (değişen exe kaybolmaz, saklanır).",
+        fixes: &[],
+        detect: |f| f.version_changed,
     },
 ];
 
@@ -249,10 +198,6 @@ pub fn blocks(hits: &[Hit]) -> bool {
 /// Apply a resolution the user chose. Returns a message.
 pub fn apply_fix(cfg: &mut LauncherConfig, fix: Fix) -> Result<String, String> {
     match fix {
-        Fix::LarpFgOff => {
-            cfg.launch.frame_generation = "off".to_string();
-            Ok(tr("larp kare üretimi kapatıldı (LARP_FRAME_GENERATION=off).").to_string())
-        }
         Fix::MfgOff => {
             cfg.launch.mfg_unlocker = false;
             Ok(tr("MFG Unlocker kapatıldı.").to_string())
@@ -282,7 +227,6 @@ mod tests {
         assert_eq!(ini_value(t, "FrameGen", "Enabled").as_deref(), Some("true"));
         assert_eq!(ini_value(t, "FrameGen", "FGOutput").as_deref(), Some("FSRFG"));
         assert_eq!(ini_value(t, "Upscalers", "Enabled").as_deref(), Some("false"));
-        assert_eq!(flat_ini_value("; frame_generation = off\nframe_generation = 2x\n", "frame_generation").as_deref(), Some("2x"));
     }
 
     fn ids(f: &Facts) -> Vec<&'static str> {
@@ -290,16 +234,35 @@ mod tests {
     }
 
     #[test]
-    fn optifg_and_larp_fg_block() {
-        let f = Facts { optiscaler_active: true, optiscaler_fg: true, larp_fg: true, ..Default::default() };
-        assert_eq!(ids(&f), vec!["optifg_vs_larp_fg"]);
-        assert!(blocks(&evaluate(&f)));
+    fn optifg_alone_is_fine_and_larp_fg_is_never_a_rule() {
+        let f = Facts { optiscaler_active: true, optiscaler_fg: true, ..Default::default() };
+        assert!(ids(&f).is_empty());
+        assert!(RULES.iter().all(|r| r.id != "optifg_vs_larp_fg"));
     }
 
     #[test]
-    fn optiscaler_without_fg_is_fine_with_larp_fg() {
-        let f = Facts { optiscaler_active: true, optiscaler_fg: false, larp_fg: true, ..Default::default() };
-        assert!(ids(&f).is_empty());
+    fn no_fix_touches_larp_frame_generation() {
+        let mut cfg = LauncherConfig::default();
+        cfg.launch.frame_generation = "2x".into();
+        cfg.launch.mfg_unlocker = true;
+        cfg.launch.no_mods = true;
+        for r in RULES {
+            for (fix, _) in r.fixes {
+                if *fix == Fix::OptiScalerDisable {
+                    continue; // file move only, tested in optiscaler.rs
+                }
+                let _ = apply_fix(&mut cfg, *fix);
+                assert_eq!(cfg.launch.frame_generation, "2x", "{:?}", fix);
+            }
+        }
+    }
+
+    #[test]
+    fn hand_changed_version_exe_warns_only() {
+        let f = Facts { version_changed: true, version_tag: "v1.2.4".into(), ..Default::default() };
+        let h = evaluate(&f);
+        assert_eq!(ids(&f), vec!["version_exe_changed"]);
+        assert!(!blocks(&h));
     }
 
     #[test]
@@ -323,13 +286,5 @@ mod tests {
         assert!(!blocks(&h));
         let f2 = Facts { no_mods: true, ..Default::default() };
         assert!(ids(&f2).is_empty());
-    }
-
-    #[test]
-    fn multiplier_parsing() {
-        assert_eq!(fg_multiplier_on("2x"), Some(true));
-        assert_eq!(fg_multiplier_on("off"), Some(false));
-        assert_eq!(fg_multiplier_on("auto"), None);
-        assert_eq!(fg_multiplier_on("default"), None);
     }
 }

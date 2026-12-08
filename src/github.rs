@@ -70,6 +70,11 @@ pub struct GhRelease {
 pub struct GhAsset {
     pub name: String,
     pub browser_download_url: String,
+    #[serde(default)]
+    pub size: u64,
+    /// `sha256:<hex>` as published by GitHub (newer releases).
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -119,11 +119,8 @@ impl Default for PathConfig {
             }
         };
 
-        let active_exe_name = if default_larp.join("bin").join("larp-tr.exe").exists() {
-            "larp-tr.exe".to_string()
-        } else {
-            "larp.exe".to_string()
-        };
+        // Keep whatever game exe name the user already has in bin\ (e.g. larp-tr.exe); larp.exe if none.
+        let active_exe_name = detect_game_exe_name(&default_larp.join("bin"), "");
 
         let game_dir = read_game_dir_txt(&default_larp).unwrap_or_default();
         let source_dir = local_app_data.join("Larp-Launcher").join("repo");
@@ -145,6 +142,56 @@ impl Default for PathConfig {
             log_file_name: "play-mfg.log".to_string(),
         }
     }
+}
+
+/// Default game exe name when nothing is found in `bin\`.
+pub const DEFAULT_EXE_NAME: &str = "larp.exe";
+
+/// A `bin\*.exe` that is the user's larp game exe (not the launcher, a helper, a backup copy or a
+/// staging file).
+pub fn is_game_exe_candidate(file_name: &str) -> bool {
+    let l = file_name.trim().to_ascii_lowercase();
+    if !l.ends_with(".exe") || !l.starts_with("larp") {
+        return false;
+    }
+    let stem = &l[..l.len() - 4];
+    const SKIP: &[&str] = &[
+        "launcher", "prev", "old", "backup", "bak", "yedek", "snapshot", "copy", "kopya", "staging",
+        "setup", "update", "install", "uninst", ".new", "(",
+    ];
+    !SKIP.iter().any(|k| stem.contains(k))
+}
+
+/// Game exe name to use: the configured name when that file exists in `bin\`; otherwise the name
+/// of the larp exe the user already has there (a custom name such as `larp-tr.exe` wins over
+/// `larp.exe`, then the newest); otherwise the configured name, or `larp.exe` when empty.
+pub fn detect_game_exe_name(bin_dir: &Path, configured: &str) -> String {
+    let configured = configured.trim();
+    if !configured.is_empty() && bin_dir.join(configured).is_file() {
+        return configured.to_string();
+    }
+    let mut found: Vec<(bool, std::time::SystemTime, String)> = fs::read_dir(bin_dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().is_file())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if !is_game_exe_candidate(&name) {
+                        return None;
+                    }
+                    let custom = !name.eq_ignore_ascii_case(DEFAULT_EXE_NAME);
+                    let mtime = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                    Some((custom, mtime, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // custom names first, then newest, then by name for a stable result
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    if let Some((_, _, name)) = found.into_iter().next() {
+        return name;
+    }
+    if configured.is_empty() { DEFAULT_EXE_NAME.to_string() } else { configured.to_string() }
 }
 
 impl PathConfig {
@@ -537,7 +584,25 @@ impl Default for LauncherConfig {
     }
 }
 
+/// Env var the launcher never passes to larp: the game's own F10 / settings.ini frame generation
+/// value is used instead.
+pub const NEVER_PASSED_ENV: &str = "LARP_FRAME_GENERATION";
+
 impl LauncherConfig {
+    /// Drop values that older versions saved for options the launcher no longer controls
+    /// (e.g. `frame_generation = "off"` from the 1.9.0 conflict fix button). Returns true if changed.
+    pub fn migrate(&mut self) -> bool {
+        let mut changed = false;
+        if !self.launch.frame_generation.trim().eq_ignore_ascii_case("auto") {
+            self.launch.frame_generation = "auto".to_string();
+            changed = true;
+        }
+        let before = self.launch.custom_env.len();
+        self.launch.custom_env.retain(|c| !c.key.trim().eq_ignore_ascii_case(NEVER_PASSED_ENV));
+        changed |= self.launch.custom_env.len() != before;
+        changed
+    }
+
     pub fn config_file_path() -> PathBuf {
         // Test/capture hook: LARP_CONFIG_FILE points the launcher at a scratch config.
         if let Some(p) = std::env::var_os("LARP_CONFIG_FILE").filter(|p| !p.is_empty()) {
@@ -555,6 +620,9 @@ impl LauncherConfig {
                     // The old default of 15 minutes was what exhausted the API limit.
                     if cfg.build.auto_check_interval_mins <= 15 {
                         cfg.build.auto_check_interval_mins = 30;
+                    }
+                    if cfg.migrate() {
+                        let _ = cfg.save();
                     }
                     return cfg;
                 }
@@ -710,12 +778,9 @@ impl LauncherConfig {
                 l.frame_generator.trim().to_string(),
             );
         }
-        if !l.frame_generation.trim().is_empty() && !l.frame_generation.eq_ignore_ascii_case("auto") {
-            env.insert(
-                "LARP_FRAME_GENERATION".to_string(),
-                l.frame_generation.trim().to_string(),
-            );
-        }
+        // LARP_FRAME_GENERATION is never passed (v1.10.0): it pins larp's frame generation and
+        // overrides the game's own F10 / settings.ini value ("Ortamda LARP_FRAME_GENERATION=off ile
+        // sabitlendi"), which also stopped OptiScaler from generating frames.
         if !l.fg_hudless {
             env.insert("LARP_FG_HUDLESS".to_string(), "0".to_string());
         }
@@ -939,6 +1004,8 @@ impl LauncherConfig {
                 env.insert(k.to_string(), item.value.trim().to_string());
             }
         }
+        // ...except the frame generation pin, which the launcher never passes (see above).
+        env.retain(|k, _| !k.eq_ignore_ascii_case(NEVER_PASSED_ENV));
 
         env
     }
@@ -1124,7 +1191,7 @@ fn apply_imported_env_var(key: &str, val: &str, launch: &mut LaunchConfig) {
         "LARP_MFG_UNLOCKER_DLL" => launch.mfg_unlocker_dll = val.to_string(),
         "LARP_FG_BACKEND" => launch.fg_backend = val.to_string(),
         "LARP_FRAME_GENERATOR" => launch.frame_generator = val.to_string(),
-        "LARP_FRAME_GENERATION" => launch.frame_generation = val.to_string(),
+        "LARP_FRAME_GENERATION" => {} // never controlled by the launcher (game F10 value is used)
         "LARP_FG_HUDLESS" => launch.fg_hudless = is_truthy(val),
         "LARP_FG_PACE_MADE" => launch.fg_pace_made = is_truthy(val),
         "LARP_NO_MODS" => launch.no_mods = is_truthy(val),
@@ -1296,5 +1363,83 @@ $p = Start-Process -FilePath (Join-Path $bin 'larp-tr.exe') -ArgumentList $args_
         assert_eq!(paths.log_file_name, "play-custom.log");
         assert_eq!(launch.ownerless_views, "2097152");
         assert!(launch.custom_env.iter().any(|c| c.key == "LARP_CUSTOM_FUTURE" && c.value == "42"));
+    }
+
+    fn exe_tmp(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("larp-exe-detect-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn exe_name_existing_custom_name_is_kept() {
+        let bin = exe_tmp("custom");
+        std::fs::write(bin.join("larp-tr.exe"), b"x").unwrap();
+        std::fs::write(bin.join("larp-tr-prev12.exe"), b"x").unwrap();
+        std::fs::write(bin.join("Larp-Launcher.exe"), b"x").unwrap();
+        std::fs::write(bin.join("dxc.exe"), b"x").unwrap();
+        // configured name is missing -> the one the user has
+        assert_eq!(detect_game_exe_name(&bin, "larp.exe"), "larp-tr.exe");
+        assert_eq!(detect_game_exe_name(&bin, ""), "larp-tr.exe");
+        // a larp.exe next to it (e.g. from an UPDATE zip) does not take over the user's name
+        std::fs::write(bin.join("larp.exe"), b"x").unwrap();
+        assert_eq!(detect_game_exe_name(&bin, ""), "larp-tr.exe");
+        // an existing configured name always wins
+        assert_eq!(detect_game_exe_name(&bin, "larp.exe"), "larp.exe");
+        assert_eq!(detect_game_exe_name(&bin, "larp-tr.exe"), "larp-tr.exe");
+        let _ = std::fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    fn exe_name_defaults_to_larp_exe_when_nothing_exists() {
+        let bin = exe_tmp("empty");
+        assert_eq!(detect_game_exe_name(&bin, ""), "larp.exe");
+        assert_eq!(detect_game_exe_name(&bin.join("missing"), "  "), "larp.exe");
+        // only non-game exes present
+        std::fs::write(bin.join("Larp-Launcher-1.9.0.exe"), b"x").unwrap();
+        std::fs::write(bin.join("larp.exe.larp_staging"), b"x").unwrap();
+        std::fs::write(bin.join("larp-tr.new.exe"), b"x").unwrap();
+        std::fs::write(bin.join("larp_snapshot_x.exe"), b"x").unwrap();
+        std::fs::write(bin.join("crashpad_handler.exe"), b"x").unwrap();
+        assert_eq!(detect_game_exe_name(&bin, ""), "larp.exe");
+        // a configured name with no file yet is kept (user typed it)
+        assert_eq!(detect_game_exe_name(&bin, "larp-mine.exe"), "larp-mine.exe");
+        let _ = std::fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    fn exe_candidates_ignore_launcher_helpers_and_backups() {
+        assert!(is_game_exe_candidate("larp.exe"));
+        assert!(is_game_exe_candidate("LARP-TR.EXE"));
+        for n in ["Larp-Launcher.exe", "larp-tr-prev3.exe", "larp_old.exe", "larp-backup.exe", "larp.new.exe",
+                  "larp (1).exe", "dxc.exe", "larp.exe.larp_old", "larp-tr - Kopya.exe"] {
+            assert!(!is_game_exe_candidate(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn launch_env_never_contains_larp_frame_generation() {
+        let mut cfg = LauncherConfig::default();
+        cfg.launch.frame_generation = "off".into(); // value saved by the 1.9.0 fix button
+        cfg.launch.custom_env.push(CustomEnvVar {
+            key: "LARP_FRAME_GENERATION".into(),
+            value: "2x".into(),
+            enabled: true,
+        });
+        for preload in [false, true] {
+            let env = cfg.build_env_map(preload);
+            assert!(!env.keys().any(|k| k.eq_ignore_ascii_case("LARP_FRAME_GENERATION")), "{env:?}");
+        }
+        assert!(!cfg.format_launch_preview(false).contains("LARP_FRAME_GENERATION"));
+        // migration resets the stored value and drops the custom pin
+        assert!(cfg.migrate());
+        assert_eq!(cfg.launch.frame_generation, "auto");
+        assert!(cfg.launch.custom_env.iter().all(|c| c.key != "LARP_FRAME_GENERATION"));
+        assert!(!cfg.migrate());
+        // importing an old .ps1/.cmd never brings it back
+        let mut launch = LaunchConfig::default();
+        apply_imported_env_var("LARP_FRAME_GENERATION", "off", &mut launch);
+        assert_eq!(launch.frame_generation, "auto");
     }
 }

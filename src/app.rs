@@ -35,6 +35,7 @@ pub enum NavTab {
     Mods,
     Tools,
     Versions,
+    LarpVersions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +104,7 @@ pub struct LarpLauncherApp {
     pub mods: crate::mods::ModsUi,
     pub trainer: crate::trainer::TrainerUi,
     pub optiscaler: crate::optiscaler::OptiUi,
+    pub larp_versions: crate::ui::larp_versions_view::LarpVersionsUi,
     /// Conflict check (clashing options), refreshed every few seconds.
     pub conflict_facts: crate::conflicts::Facts,
     pub conflict_hits: Vec<crate::conflicts::Hit>,
@@ -153,6 +155,17 @@ pub struct LarpLauncherApp {
 impl LarpLauncherApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut config = LauncherConfig::load_or_create();
+        // Game exe name: keep the name the user already has in bin\ (larp.exe when none).
+        {
+            let detected = crate::config::detect_game_exe_name(
+                &config.paths.bin_dir(),
+                &config.paths.active_exe_name,
+            );
+            if detected != config.paths.active_exe_name.trim() {
+                config.paths.active_exe_name = detected;
+                let _ = config.save();
+            }
+        }
         // Language: LARP_LANG override > saved choice > Windows UI language > English.
         let lang = std::env::var("LARP_LANG")
             .ok()
@@ -182,6 +195,7 @@ impl LarpLauncherApp {
                 "tools" => NavTab::Tools,
                 "mods" => NavTab::Mods,
                 "versions" => NavTab::Versions,
+                "larp-versions" => NavTab::LarpVersions,
                 _ => NavTab::Dashboard,
             },
             settings_subtab: match std::env::var("LARP_START_SUBTAB").unwrap_or_default().as_str() {
@@ -230,6 +244,7 @@ impl LarpLauncherApp {
             mods: crate::mods::ModsUi::default(),
             trainer: crate::trainer::TrainerUi::default(),
             optiscaler: crate::optiscaler::OptiUi::default(),
+            larp_versions: crate::ui::larp_versions_view::LarpVersionsUi::default(),
             conflict_facts: crate::conflicts::Facts::default(),
             conflict_hits: Vec::new(),
             conflict_at: None,
@@ -409,6 +424,13 @@ impl LarpLauncherApp {
     pub fn restore_archive_entry(&mut self, entry_id: &str) {
         if self.is_game_running() {
             self.push_toast(tr("Oyun çalışırken sürüm değiştirilemez!"), true);
+            return;
+        }
+        if let Some(tag) = crate::larp_versions::current(&self.config.paths).active_release() {
+            self.push_toast(
+                tf!("Aktif oyun sürümü {0}. Arşivden bir derlemeye dönmek için önce Oyun sürümleri sayfasında \"Kaynak derlemesine geç\"e basın.", tag),
+                true,
+            );
             return;
         }
         let archive_dir = self.config.paths.resolved_archive_dir();
@@ -891,6 +913,11 @@ impl LarpLauncherApp {
             self.push_toast(msg, is_err);
             self.mods.dirty = true;
         }
+        if let Some((msg, is_err)) = self.larp_versions.poll(&self.config.paths) {
+            self.push_toast(msg, is_err);
+            self.refresh_archive_state();
+            self.refresh_conflicts(true);
+        }
         if let Some((msg, is_err)) = self.optiscaler.poll(&self.config.paths, self.config.launch.no_mods) {
             self.push_toast(msg, is_err);
             self.mods.dirty = true;
@@ -966,6 +993,15 @@ impl LarpLauncherApp {
                 BuildEvent::Finished(result) => {
                     build_finished = true;
                     match result {
+                        Ok(outcome) if outcome.kept_for_release.is_some() => {
+                            self.refresh_archive_state();
+                            self.refresh_disk_stats();
+                            self.larp_versions.dirty = true;
+                            self.push_toast(
+                                tf!("Derlendi: {0}. Aktif sürüm {1} olduğu için oyuna kurulmadı; Oyun sürümleri sayfasında \"Kaynak derlemesi\"ne geçince kullanılır.", outcome.archived_entry.short_sha, outcome.kept_for_release.clone().unwrap_or_default()),
+                                false,
+                            );
+                        }
                         Ok(outcome) => {
                             self.refresh_archive_state();
                             self.refresh_disk_stats();
@@ -1230,6 +1266,7 @@ impl eframe::App for LarpLauncherApp {
                         NavTab::Mods => crate::ui::mods_view::show_mods_view(self, ui),
                         NavTab::Tools => tools_view::show_tools_view(self, ui),
                         NavTab::Versions => crate::ui::versions_view::show_versions_view(self, ui),
+                        NavTab::LarpVersions => crate::ui::larp_versions_view::show_larp_versions_view(self, ui),
                     }
                 });
             });

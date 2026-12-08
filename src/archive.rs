@@ -271,9 +271,12 @@ pub fn archive_and_deploy_new_build(
     commit_date: &str,
     profile: &str,
     manifest: &mut ArchiveManifest,
+    deploy: bool,
 ) -> Result<ArchivedBuild, String> {
     // 1. Protect any untracked existing active exe first
-    let _ = ensure_active_is_archived(archive_dir, active_exe_path, manifest)?;
+    if deploy {
+        let _ = ensure_active_is_archived(archive_dir, active_exe_path, manifest)?;
+    }
 
     // 2. Hash compiled binary
     let (sha, size) = sha256_file(compiled_exe)?;
@@ -334,7 +337,10 @@ pub fn archive_and_deploy_new_build(
     };
 
     // 3. Deploy to fixed active exe filename (so pipeline cache & NVIDIA profile stay intact!)
-    deploy_exe_atomic(&archive_dir.join(&entry.archive_filename), active_exe_path)?;
+    //    Skipped while a larp release is the active version (the build is kept for the source slot).
+    if deploy {
+        deploy_exe_atomic(&archive_dir.join(&entry.archive_filename), active_exe_path)?;
+    }
     save_manifest(archive_dir, manifest)?;
     Ok(entry)
 }
@@ -609,6 +615,7 @@ mod tests {
             "2026-12-06",
             "release",
             &mut manifest,
+            true,
         )
         .unwrap();
 
@@ -629,6 +636,7 @@ mod tests {
             "2026-12-06",
             "release",
             &mut manifest,
+            true,
         )
         .unwrap();
 

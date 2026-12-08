@@ -691,7 +691,6 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
     let mut changed = false;
     app.refresh_conflicts(false);
     let optifg = crate::conflicts::optifg_on(&app.conflict_facts);
-    let mut optifg_toast = false;
     let l = &mut app.config.launch;
 
     card(ui, Some(pal::PINK), |ui| {
@@ -788,28 +787,10 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                             ("ditto", tr("DittoSR")),
                         ],
                     );
-                    let fg_changed = combo_str(
-                        ui,
-                        "set_fg_mult",
-                        &mut l.frame_generation,
-                        &[
-                            ("auto", tr("F10 Ayarı")),
-                            ("off", tr("Kapalı")),
-                            ("2x", "2x"),
-                            ("3x", "3x"),
-                            ("4x", "4x"),
-                            ("5x", "5x"),
-                            ("6x", "6x"),
-                        ],
+                    ui.label(
+                        egui::RichText::new(tr("Çarpan: oyunun F10 menüsünden (launcher LARP_FRAME_GENERATION göndermez)"))
+                            .color(pal::TEXT_SECONDARY),
                     );
-                    if fg_changed {
-                        let turns_on = crate::conflicts::fg_multiplier_on(&l.frame_generation) == Some(true);
-                        if turns_on && optifg {
-                            l.frame_generation = "off".to_string();
-                            optifg_toast = true;
-                        }
-                    }
-                    changed |= fg_changed;
                 });
                 ui.end_row();
 
@@ -826,12 +807,6 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
             });
     });
 
-    if optifg_toast {
-        app.push_toast(
-            tr("OptiScaler kare üretimi (OptiFG) açık olduğu için larp kare üretimi açılmadı (Kapalı bırakıldı). Önce OptiScaler'da kare üretimini kapatın."),
-            true,
-        );
-    }
     if changed {
         app.refresh_conflicts(true);
     }

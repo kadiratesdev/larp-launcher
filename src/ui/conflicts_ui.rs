@@ -17,7 +17,7 @@ fn sev_color(s: Severity) -> Color32 {
 fn detail(app: &LarpLauncherApp, id: &str) -> Option<String> {
     let f = &app.conflict_facts;
     match id {
-        "optifg_vs_larp_fg" => Some(tf!("OptiScaler: {0} • larp: {1}", f.optiscaler_fg_text, f.larp_fg_source)),
+        "version_exe_changed" => Some(tf!("Oyun sürümü: {0}", f.version_tag)),
         "optifg_vs_mfg" => Some(tf!("OptiScaler: {0}", f.optiscaler_fg_text)),
         "two_optiscaler" => Some(f.optiscaler_other_copies.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")),
         "no_mods_vs_mods" => Some(tf!("mods\\: {0}", f.active_mods.join(", "))),
