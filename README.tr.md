@@ -9,7 +9,7 @@
 <h1 align="center">Larp Launcher</h1>
 
 <p align="center">
-  <strong>larpcity/larp</strong> için canlı kaynak derleyici, sürüm arşivi ve oyun başlatıcı.
+  <strong>LarpCity</strong> ve <strong>LarpCity Neo</strong> için canlı kaynak derleyici, sürüm arşivi ve oyun başlatıcı.
 </p>
 
 <p align="center">
@@ -18,9 +18,20 @@
   <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows">
 </p>
 
-Larp Launcher, [larpcity/larp](https://github.com/larpcity/larp) deposunu izler, seçtiğiniz dal veya pull request'ten oyunu derler, önceki sürümleri arşivler ve oyunu doğrudan başlatır. `.cmd` veya `.ps1` dosyasına gerek kalmaz; dizinler, `LARP_*` parametreleri ve profiller arayüzden yönetilir.
+Larp Launcher iki projeyi derler ve başlatır. **LarpCity**, [larpcity/larp](https://github.com/larpcity/larp). **LarpCity Neo**, [larpcity/larpcity-neo](https://github.com/larpcity/larpcity-neo). Launcher açılınca birini seçersiniz. Her birinin klasörü, kaynak kopyası ve ayarları ayrıdır; biri diğerinin kurulumuna yazmaz. `.cmd` veya `.ps1` dosyasına gerek kalmaz.
 
 Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağımsız bir başlatıcıdır.
+
+## Proje seçimi
+
+| | LarpCity | LarpCity Neo |
+| --- | --- | --- |
+| Ne | Bildiğiniz sürüm | Yeni C++ sürümü |
+| Kaynak | [larpcity/larp](https://github.com/larpcity/larp) | [larpcity/larpcity-neo](https://github.com/larpcity/larpcity-neo) |
+| Klasör | Mevcut Larp klasörünüz | `%LOCALAPPDATA%\LarpNeo` |
+| Modlar, Türkçe yama, sürüm paketleri | Var | Yok. Bunlar LarpCity'de kalır |
+
+Üst çubuktaki **Proje değiştir** bu ekrana döner. Oyun, derleme veya kurulum sürerken kapalıdır. Ekranı atlamak için `LARP_EDITION` değerini `larp` veya `neo` yapın.
 
 ## Ekran görüntüleri
 
@@ -34,12 +45,14 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 
 ## Özellikler
 
-- **Canlı kaynak derleme.** Release beklemeden [larpcity/larp](https://github.com/larpcity/larp) deposunun `main`, `amd-test` veya istediğiniz bir PR numarasından son commit'i çeker ve artımlı `cargo` derlemesiyle binary üretir. İsterseniz derlemeden önce `cargo test --workspace` çalıştırılabilir; üretilen replacement shader'lar `bin\shader-replace` klasörüne senkronize edilebilir.
+- **İki proje, birbirinden ayrı.** Açılışta LarpCity veya LarpCity Neo sorulur. Geçiş klasörleri ve ayarları karıştırmaz.
+- **Canlı kaynak derleme.** LarpCity'de release beklemeden [larpcity/larp](https://github.com/larpcity/larp) deposunun `main`, `amd-test` veya istediğiniz bir PR numarasından son commit'i çeker ve artımlı `cargo` derlemesiyle binary üretir. İsterseniz derlemeden önce `cargo test --workspace` çalıştırılabilir; üretilen replacement shader'lar `bin\shader-replace` klasörüne senkronize edilebilir.
+- **LarpCity Neo.** [larpcity/larpcity-neo](https://github.com/larpcity/larpcity-neo) derlenir ve yalnız `%LOCALAPPDATA%\LarpNeo` içine kurulur. LarpCity klasörünüz olduğu gibi kalır. Neo'nun shader klasörü henüz yoksa launcher, LarpCity'dekini Neo'nun kendi klasörüne kopyalar.
 - **Sabit exe adı, korunan pipeline önbelleği.** Yeni build her zaman seçtiğiniz sabit adla (ör. `larp-tr.exe`) kurulur. D3D12 / NVIDIA shader ve pipeline önbellekleri, `nv-profile` ayarı, MFG Unlocker ve Türkçe yama (`winmm.dll` / `victory.exe` host) bozulmadan kalır. Cargo `target` klasörü de korunur, sonraki güncellemeler daha hızlı derlenir.
 - **Sürüm arşivi.** Her yeni derlemeden önce mevcut aktif binary SHA-256 ile doğrulanıp arşivlenir. Sol menüden eski bir sürüme tek tıkla dönebilir, etiket ekleyebilir, sabitleyebilir veya silebilirsiniz. Eski `larp-tr-prev*.exe` yedekleri de içeri aktarılabilir.
 - **Profiller ve parametreler.** Konsol modu (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, intro atlama, performans paneli, görüntü / upscaler / Reflex / HDR10, ses ve bellek, klavye-fare-DualSense ayarları ve özel `LARP_*` ortam değişkenleri arayüzden düzenlenir. Mevcut `launch-mfg.ps1` veya `.cmd` dosyasından içe aktarma ve birden fazla başlatma profili desteklenir. `game-dir.txt` ve `options.ini` de buradan senkronize edilebilir.
 - **Yerleşik araçlar.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader heap (`nv-profile`) kontrolü ve yönetici yetkisiyle 1024 / 2048 MB uygulama, `zip-logs`, disk ve önbellek kullanımı, canlı oturum logu, diskteki log görüntüleyici ve `controls.ini` düzenleyici.
-- **Tek tuşla derleme araçları.** Derleme sekmesi Git, MSVC C++ Build Tools, Windows SDK (DXC) ve Rust'ı denetler ve eksik olanları kurabilir. Kurulu araçlar da yeniden kurulup onarılabilir; kurulum akışını denemek için uygundur.
+- **Tek tuşla derleme araçları.** Derleme sekmesi Git, MSVC C++ Build Tools, Windows SDK (DXC) ve Rust'ı denetler ve eksik olanları kurabilir. LarpCity Neo'da CMake ve Ninja da denetlenir. Kurulu araçlar da yeniden kurulup onarılabilir; kurulum akışını denemek için uygundur.
 - **Otomatik çalışma zamanı bileşen kurucusu.** Oyunu başlatmadan önce çalışma klasöründe (`<Larp>\bin\`) seçili ayarlarınızın gerektirdiği **NVIDIA Streamline FG**, **MFG Unlocker** (`bin\mfg\winmm.dll`), **D3D12 Agility SDK ve VC++ Runtime**, **DLSS** ve **FSR** DLL'leri denetlenir. Eksik varsa açılan pencereden tek tıkla **Otomatik kur ve başlat** diyebilirsiniz: resmî GitHub sürümlerinden seçici HTTP Range indirmesi (276 MB yerine Streamline için yalnızca ~5–6 MB), CRC-32 / SHA-256 doğrulama ve atomik kurulum yapılır; Türkçe yamanın `bin\winmm.dll` dosyasına dokunulmaz. Tüm bileşenleri **Loglar ve araçlar → Araçlar ve disk** kartından da yönetebilirsiniz.
 - **Türkçe yama kurucusu (zipi siz seçersiniz).** **Loglar ve araçlar → Türkçe yama**, **Derleme** ekranındaki hızlı çubuk ve **Parametreler → Görüntü ve MFG** üzerinden Sirius Çeviri Türkçe yamasını indirip zipi seçtiğinizde `winmm.dll` ve `siriusceviri.com.bin` dosyaları `bin\` içine otomatik kurulur ve `LARP_HOST_NAME=victory.exe` açılır. Bkz. [Türkçe yama](#türkçe-yama-sirius-çeviri).
 - **9 arayüz dili.** English, Türkçe, 中文 (简体), Español, Русский, Français, Polski, Português ve Deutsch. İlk açılışta Windows ekran dilini izler, başlık çubuğundan veya Parametreler'den anında değiştirilir. Çevirisi eksik metinler İngilizce görünür.
@@ -51,7 +64,7 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 
 Launcher'ın kendisi Windows 10 veya 11 (x64) üzerinde çalışır.
 
-Kaynaktan larp derlemek için ayrıca şunlar gerekir:
+LarpCity'yi kaynaktan derlemek için ayrıca şunlar gerekir:
 
 - [Git](https://git-scm.com/)
 - [Rust](https://rustup.rs/) (Cargo) — proje, reponun `rust-toolchain.toml` dosyasını kullanabilir veya siz sabit / özel bir toolchain seçebilirsiniz
@@ -60,7 +73,9 @@ Kaynaktan larp derlemek için ayrıca şunlar gerekir:
 
 Bunlardan biri eksikse **Derleme** sekmesi sizin yerinize kurabilir. Ayrıntılar için [Tek tuşla derleme araçları](#tek-tuşla-derleme-araçları) bölümüne bakın.
 
-Oyun dizini, larp çalışma klasörü ve sabit exe adı Parametreler ekranından ayarlanır.
+LarpCity Neo için ayrıca Visual Studio 2022, CMake, Ninja ve Rust `1.98.1` gerekir. Derleme sekmesi CMake ve Ninja'yı kurabilir. Neo yine de Visual Studio C++ araçlarına ihtiyaç duyar.
+
+Oyun dizini, proje klasörü ve sabit exe adı Parametreler ekranından ayarlanır. Her projenin kendisinindir.
 
 ## Tek tuşla derleme araçları
 
@@ -68,7 +83,7 @@ Oyun dizini, larp çalışma klasörü ve sabit exe adı Parametreler ekranında
   <img src="docs/screenshots/tr/build.png" alt="Derleme araçları kartı" width="900">
 </p>
 
-**Derleme** sekmesindeki **Derleme araçları** kartı Git, MSVC C++ Build Tools, Windows SDK shader derleyicisi (DXC) ve Rust'ı denetler. **Eksikleri tek tuşla kur** yalnızca eksik olanları kurar. **Kurulu olsa da yeniden kur / onar** kutusunu işaretleyin veya satırdaki **Yeniden kur / onar** düğmesini kullanın; araçlar zaten kuruluysa da aynı akış çalışır.
+**Derleme** sekmesindeki **Derleme araçları** kartı Git, MSVC C++ Build Tools, Windows SDK shader derleyicisi (DXC) ve Rust'ı denetler. LarpCity Neo ayrıca CMake ve Ninja'yı da denetler. **Eksikleri tek tuşla kur** yalnızca eksik olanları kurar. **Kurulu olsa da yeniden kur / onar** kutusunu işaretleyin veya satırdaki **Yeniden kur / onar** düğmesini kullanın; araçlar zaten kuruluysa da aynı akış çalışır.
 
 Kurulum önce `winget` ile yapılır, winget yoksa resmi kurulum dosyalarına geçilir. Rust kurulduktan sonra larp reposunun sabitlediği toolchain (şu anda `1.98.1`) de yüklenir. Visual Studio Build Tools adımı birkaç GB indirir, yönetici izni (UAC) ister ve birkaç dakika sürebilir. Hiçbir şey kaldırılmaz.
 
@@ -91,6 +106,8 @@ Oyun ya da derleme çalışırken Kur ve Kaldır kapalıdır. `bin\mfg\winmm.dll
 > Yama yalnızca oyun `victory.exe` adıyla çalışırsa ve `host_name::apply` NVIDIA sorgusundan önce çalışırsa açılır. Bu düzeltme 7 Aralık 2026'dan itibaren `main`'dedir ([larpcity/larp#1751](https://github.com/larpcity/larp/pull/1751)). Derleme sekmesi kaynak uyumluluğuyla birlikte indirme ve tek tıkla zip kurma düğmelerini gösterir.
 
 ## Mods klasörü
+
+Modlar sayfası LarpCity'ye aittir. LarpCity Neo mod, Türkçe yama ve trainer yüklemez.
 
 larp'ın kendi mod yükleyicisi var: açılışta `<Larp>\mods\` içinde doğrudan duran her `.dll` ve `.asi` dosyasını yükler (ayrıca `<Larp>\bin\mods\` ve `%LOCALAPPDATA%\larp\mods\`), `LARP_NO_MODS=1` değilse. **Modlar** sayfası bu klasörü yönetir; launcher oyuna kendisi hiçbir şey enjekte etmez.
 
@@ -116,13 +133,14 @@ cargo build --release
 
 ## Kullanım
 
-1. **Parametreler → Dizinler** bölümünde larp çalışma klasörünü, oyun dizinini ve sabit exe adını kontrol edin.
-2. Ana ekrandan veya **Derleme** sekmesinden dalı (`main`, `amd-test`, …) seçin ya da bir PR numarası girin, ardından **Çek, derle ve kur** ile son sürümü üretin.
-3. Profil, konsol modu ve FPS gibi hızlı ayarları ana ekrandan yapın; ayrıntılar Parametreler altındadır.
-4. **Oyunu başlat** ile oynayın. Gerekirse **Pipeline Preload** ile shader / pipeline önbelleğini önceden üretebilirsiniz.
-5. Eski bir sürüme dönmek için sol menüdeki **Sürüm arşivi** listesinden **Aktif yap** deyin. Oyun veya derleme çalışırken sürüm değiştirilemez.
+1. Launcher açılınca **LarpCity** veya **LarpCity Neo** seçin.
+2. **Parametreler → Dizinler** bölümünde o projenin klasörünü, oyun dizinini ve sabit exe adını kontrol edin.
+3. Ana ekrandan veya **Derleme** sekmesinden dalı (`main`, `amd-test`, …) seçin ya da bir PR numarası girin, ardından **Çek, derle ve kur** ile son sürümü üretin. PR numarası LarpCity içindir.
+4. Profil, konsol modu ve FPS gibi hızlı ayarları ana ekrandan yapın; ayrıntılar Parametreler altındadır.
+5. **Oyunu başlat** ile oynayın. LarpCity'de **Pipeline Preload** ile shader / pipeline önbelleğini önceden üretebilirsiniz.
+6. Bir LarpCity derlemesine dönmek için sol menüdeki **Sürüm arşivi** listesinden **Aktif yap** deyin. Oyun veya derleme çalışırken sürüm değiştirilemez. Resmî larp sürüm paketleri **Oyun sürümleri** ekranından kurulur ve yalnız LarpCity klasörüne gider.
 
-Ayarlar `%LOCALAPPDATA%\Larp-Launcher\config.json` dosyasında saklanır. Git kaynak kopyasının varsayılan yeri `%LOCALAPPDATA%\Larp-Launcher\repo`, sürüm arşivinin varsayılan yeri ise `<Larp>\bin\larp-archive\` klasörüdür.
+Ayarlar `%LOCALAPPDATA%\Larp-Launcher\config.json` dosyasında saklanır. LarpCity kaynak kopyasının varsayılan yeri `%LOCALAPPDATA%\Larp-Launcher\repo`. Neo'nunki `%LOCALAPPDATA%\Larp-Launcher\repo-neo`, çalışma klasörü ise `%LOCALAPPDATA%\LarpNeo`. LarpCity sürüm arşivi o projenin `bin\larp-archive\` klasöründe kalır.
 
 ## Proje yapısı
 
@@ -136,7 +154,8 @@ Larp-Launcher/
 │   ├── app.rs            # Uygulama durumu
 │   ├── theme.rs          # Tema, typography, ikon yükleme
 │   ├── config.rs         # Ayarlar ve profiller
-│   ├── builder.rs        # Git + cargo derleme hattı
+│   ├── edition.rs        # LarpCity ve LarpCity Neo, ayrı durur
+│   ├── builder.rs        # Git + cargo, Neo için CMake
 │   ├── archive.rs        # Sürüm arşivi ve SHA-256
 │   ├── github.rs         # Repo durumu ve commit listesi
 │   ├── runner.rs         # Oyun başlatma ve larp araçları
@@ -144,7 +163,8 @@ Larp-Launcher/
 │   ├── deps.rs           # Çalışma zamanı DLL denetleyicisi ve seçici HTTP Range kurucusu
 │   ├── patch.rs          # Türkçe yama kurucusu (kullanıcının zipi)
 │   ├── mods.rs           # mods\ klasörü: liste, aç/kapat, kurulum, yamayı taşıma
-│   └── ui/               # Ana ekran, derleme, parametreler, araçlar, kenar çubuğu
+│   ├── kerosene.rs       # Modlar sayfasında Kerosene kurulumu (LarpCity)
+│   └── ui/               # Seçim, ana ekran, derleme, parametreler, araçlar, kenar çubuğu
 ├── Cargo.toml
 ├── README.md
 └── README.tr.md
@@ -152,7 +172,8 @@ Larp-Launcher/
 
 ## Teşekkür
 
-- [larpcity/larp](https://github.com/larpcity/larp) — bu başlatıcının derlediği ve çalıştırdığı proje
+- [larpcity/larp](https://github.com/larpcity/larp) — LarpCity, bu başlatıcının derlediği ve çalıştırdığı proje
+- [larpcity/larpcity-neo](https://github.com/larpcity/larpcity-neo) — LarpCity Neo
 - [Inter](https://github.com/rsms/inter) yazı tipi, [SIL Open Font License](assets/fonts/Inter-LICENSE.txt) altında
 
 ## Uyarı

@@ -9,7 +9,7 @@
 <h1 align="center">Larp Launcher</h1>
 
 <p align="center">
-  A live source builder, version archive, and game launcher for <strong>larpcity/larp</strong>.
+  A live source builder, version archive, and game launcher for <strong>LarpCity</strong> and <strong>LarpCity Neo</strong>.
 </p>
 
 <p align="center">
@@ -18,9 +18,20 @@
   <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows">
 </p>
 
-Larp Launcher watches the [larpcity/larp](https://github.com/larpcity/larp) repository, builds the game from the branch or pull request you choose, archives previous versions, and launches the game directly. No `.cmd` or `.ps1` script is required; directories, `LARP_*` parameters, and profiles are all managed from the UI.
+Larp Launcher builds and starts two projects. **LarpCity** is [larpcity/larp](https://github.com/larpcity/larp). **LarpCity Neo** is [larpcity/larpcity-neo](https://github.com/larpcity/larpcity-neo). You pick one when the launcher opens. Each has its own folder, source copy, and settings, so one never writes into the other's install. No `.cmd` or `.ps1` script is required.
 
 This is not an official larp tool. It is an independent community launcher.
+
+## Choose a project
+
+| | LarpCity | LarpCity Neo |
+| --- | --- | --- |
+| What it is | The regular build | The newer C++ build |
+| Source | [larpcity/larp](https://github.com/larpcity/larp) | [larpcity/larpcity-neo](https://github.com/larpcity/larpcity-neo) |
+| Folder | Your existing Larp folder | `%LOCALAPPDATA%\LarpNeo` |
+| Mods, Turkish patch, release packages | Yes | No. Those stay on LarpCity |
+
+**Switch project** in the title bar goes back to this screen. It stays off while the game, a build, or an install is running. Set `LARP_EDITION` to `larp` or `neo` if you want to skip the screen.
 
 ## Screenshots
 
@@ -34,12 +45,14 @@ This is not an official larp tool. It is an independent community launcher.
 
 ## Features
 
-- **Live source builds.** Without waiting for a release, it fetches the latest commit from [larpcity/larp](https://github.com/larpcity/larp) on `main`, `amd-test`, or any pull request number you enter, then produces the binary with an incremental `cargo` build. Optionally it can run `cargo test --workspace` before building, and sync compiled replacement shaders into `bin\shader-replace`.
+- **Two projects, kept apart.** Startup asks for LarpCity or LarpCity Neo. Switching does not mix their folders or settings.
+- **Live source builds.** On LarpCity, without waiting for a release, it fetches the latest commit from [larpcity/larp](https://github.com/larpcity/larp) on `main`, `amd-test`, or any pull request number you enter, then produces the binary with an incremental `cargo` build. Optionally it can run `cargo test --workspace` before building, and sync compiled replacement shaders into `bin\shader-replace`.
+- **LarpCity Neo.** Builds [larpcity/larpcity-neo](https://github.com/larpcity/larpcity-neo) and installs it only in `%LOCALAPPDATA%\LarpNeo`. Your LarpCity folder is left alone. If Neo does not have its shader folder yet, the launcher copies one from LarpCity into Neo's own folder.
 - **Fixed exe name, preserved pipeline cache.** Each new build is always installed under the name you chose (for example `larp-tr.exe`). D3D12 / NVIDIA shader and pipeline caches, the `nv-profile` setting, MFG Unlocker, and the Turkish patch (`winmm.dll` / `victory.exe` host) stay intact. The Cargo `target` directory is also kept, so later updates compile faster.
 - **Version archive.** Before every new build, the current active binary is verified with SHA-256 and archived. From the sidebar you can switch back to an older version in one click, add a label, pin it, or delete it. Legacy `larp-tr-prev*.exe` backups can be imported as well.
 - **Profiles and parameters.** Console mode (Series S / Series X), FPS, MFG Unlocker, Streamline FG, D3D12 DRED, skip intro, the performance overlay, display / upscaler / Reflex / HDR10, audio and memory, keyboard-mouse-DualSense settings, and custom `LARP_*` environment variables are all edited in the UI. You can import an existing `launch-mfg.ps1` or `.cmd` file and keep multiple launch profiles. `game-dir.txt` and `options.ini` can also be synced from here.
 - **Built-in tools.** Pipeline preload (`LARP_PRELOAD=1`), NVIDIA shader-heap (`nv-profile`) checks and applying 1024 / 2048 MB with administrator elevation, `zip-logs`, disk and cache usage, a live session log, an on-disk log viewer, and a `controls.ini` editor.
-- **One-click build tools.** The Build tab detects Git, MSVC C++ Build Tools, the Windows SDK (DXC), and Rust, and can install whatever is missing. Tools that are already present can be reinstalled or repaired, which is useful for testing the installer.
+- **One-click build tools.** The Build tab detects Git, MSVC C++ Build Tools, the Windows SDK (DXC), and Rust, and can install whatever is missing. On LarpCity Neo it also checks CMake and Ninja. Tools that are already present can be reinstalled or repaired, which is useful for testing the installer.
 - **Automatic runtime components installer.** Before launching the game, Larp Launcher checks your working folder (`<Larp>\bin\`) for required **NVIDIA Streamline FG**, **MFG Unlocker** (`bin\mfg\winmm.dll`), **D3D12 Agility SDK & VC++ Runtime**, **DLSS**, and **FSR** DLLs. If anything required by your launch settings is missing, a pre-launch prompt offers one-click **Auto-install & launch** using selective HTTP Range downloads from official GitHub releases (~5–6 MB for Streamline instead of 276 MB, CRC-32 / SHA-256 verified) while leaving `bin\winmm.dll` (Turkish patch) untouched. You can also inspect or reinstall any component under **Logs & tools → Tools & disk**.
 - **Turkish patch installer (bring your own zip).** **Logs & tools → Turkish patch**, the **Build** tab quick bar, and **Settings → Display & MFG** let you download the Sirius Çeviri Turkish patch zip, pick it, and automatically install `winmm.dll` + `siriusceviri.com.bin` into `bin\` with `LARP_HOST_NAME=victory.exe` enabled. See [Turkish patch](#turkish-patch-sirius-çeviri).
 - **9 UI languages.** English, Türkçe, 中文 (简体), Español, Русский, Français, Polski, Português and Deutsch. The language follows your Windows display language on first run and can be switched instantly from the title bar or Settings. Any text missing from a translation falls back to English.
@@ -51,7 +64,7 @@ This is not an official larp tool. It is an independent community launcher.
 
 The launcher itself runs on Windows 10 or 11 (x64).
 
-To build larp from source you also need:
+To build LarpCity from source you also need:
 
 - [Git](https://git-scm.com/)
 - [Rust](https://rustup.rs/) (Cargo) — the build can follow the repo's `rust-toolchain.toml`, or you can pin a stable or custom toolchain
@@ -60,7 +73,9 @@ To build larp from source you also need:
 
 If any of these are missing, the **Build** tab can install them for you. See [One-click build tools](#one-click-build-tools).
 
-The game directory, larp runtime folder, and fixed exe name are set on the Settings screen.
+To build LarpCity Neo you also need Visual Studio 2022, CMake, and Ninja, plus Rust `1.98.1`. The Build tab can install CMake and Ninja. Neo still needs the Visual Studio C++ tools.
+
+The game directory, the project folder, and the fixed exe name are set on the Settings screen. Each project has its own.
 
 ## One-click build tools
 
@@ -68,7 +83,7 @@ The game directory, larp runtime folder, and fixed exe name are set on the Setti
   <img src="docs/screenshots/en/build.png" alt="Build tools card" width="900">
 </p>
 
-On the **Build** tab, the **Build tools** card checks for Git, MSVC C++ Build Tools, the Windows SDK shader compiler (DXC), and Rust. Use **Install missing tools** to set up whatever is absent. Tick **Reinstall / repair even if already installed**, or use a per-tool **Reinstall / repair** button, to run the same flow when the tools are already present.
+On the **Build** tab, the **Build tools** card checks for Git, MSVC C++ Build Tools, the Windows SDK shader compiler (DXC), and Rust. LarpCity Neo also checks CMake and Ninja. Use **Install missing tools** to set up whatever is absent. Tick **Reinstall / repair even if already installed**, or use a per-tool **Reinstall / repair** button, to run the same flow when the tools are already present.
 
 Installation prefers `winget` and falls back to official installers if winget is missing. After Rust is installed, the toolchain pinned by the larp repo (currently `1.98.1`) is installed as well. The Visual Studio Build Tools step downloads several gigabytes, asks for administrator permission (UAC), and can take several minutes. Nothing is uninstalled.
 
@@ -91,6 +106,8 @@ Install and Remove are disabled while the game or a build is running. `bin\mfg\w
 > The patch only activates when the game runs as `victory.exe` and `host_name::apply` runs before the NVIDIA query. That fix landed in `main` on 7 December 2026 ([larpcity/larp#1751](https://github.com/larpcity/larp/pull/1751)). The Build tab shows source compatibility alongside the download and one-click zip install buttons.
 
 ## Mods folder
+
+The Mods page is part of LarpCity. LarpCity Neo does not load mods, the Turkish patch, or the trainer.
 
 larp has its own mods loader: at start it loads every `.dll` and `.asi` that sits directly in `<Larp>\mods\` (also `<Larp>\bin\mods\` and `%LOCALAPPDATA%\larp\mods\`), unless `LARP_NO_MODS=1`. The **Mods** page manages that folder; the launcher itself never injects anything.
 
@@ -116,13 +133,14 @@ cargo build --release
 
 ## Usage
 
-1. Under **Settings → Directories**, confirm the larp runtime folder, the game directory, and the fixed exe name.
-2. From the dashboard or the **Build** tab, pick a branch (`main`, `amd-test`, …) or enter a PR number, then use **Fetch, build, and install** to produce the latest version.
-3. Change quick options such as profile, console mode, and FPS on the dashboard; the full set lives under Settings.
-4. Click **Launch game** to play. If you need to, use **Pipeline Preload** to pre-build the shader / pipeline cache.
-5. To roll back, choose **Make active** on an entry in the sidebar **Version archive**. You cannot switch versions while the game or a build is running.
+1. When the launcher opens, choose **LarpCity** or **LarpCity Neo**.
+2. Under **Settings → Directories**, confirm that project's folder, the game directory, and the fixed exe name.
+3. From the dashboard or the **Build** tab, pick a branch (`main`, `amd-test`, …) or enter a PR number, then use **Fetch, build, and install** to produce the latest version. A PR number applies to LarpCity.
+4. Change quick options such as profile, console mode, and FPS on the dashboard; the full set lives under Settings.
+5. Click **Launch game** to play. On LarpCity, **Pipeline Preload** can pre-build the shader / pipeline cache.
+6. To roll back a LarpCity build, choose **Make active** on an entry in the sidebar **Version archive**. You cannot switch versions while the game or a build is running. Official larp release packages are installed from **Game versions**, and only into LarpCity.
 
-Settings are stored in `%LOCALAPPDATA%\Larp-Launcher\config.json`. The default Git working copy is `%LOCALAPPDATA%\Larp-Launcher\repo`, and the default version archive is `<Larp>\bin\larp-archive\`.
+Settings are stored in `%LOCALAPPDATA%\Larp-Launcher\config.json`. LarpCity's default source copy is `%LOCALAPPDATA%\Larp-Launcher\repo`. Neo's is `%LOCALAPPDATA%\Larp-Launcher\repo-neo`, and its runtime folder is `%LOCALAPPDATA%\LarpNeo`. The LarpCity version archive stays in that project's `bin\larp-archive\`.
 
 ## Project layout
 
@@ -136,7 +154,8 @@ Larp-Launcher/
 │   ├── app.rs            # Application state
 │   ├── theme.rs          # Theme, typography, icon loading
 │   ├── config.rs         # Settings and profiles
-│   ├── builder.rs        # Git + cargo build pipeline
+│   ├── edition.rs        # LarpCity and LarpCity Neo, kept separate
+│   ├── builder.rs        # Git + cargo, or CMake for Neo
 │   ├── archive.rs        # Version archive and SHA-256
 │   ├── github.rs         # Repo status and commit list
 │   ├── runner.rs         # Game launch and larp tools
@@ -144,7 +163,8 @@ Larp-Launcher/
 │   ├── deps.rs           # Automatic runtime DLL detector & selective HTTP Range installer
 │   ├── patch.rs          # Turkish patch installer (user-supplied zip)
 │   ├── mods.rs           # mods\ folder: list, enable/disable, install, patch move
-│   └── ui/               # Dashboard, build, settings, tools, sidebar
+│   ├── kerosene.rs       # Kerosene install on the Mods page (LarpCity)
+│   └── ui/               # Picker, dashboard, build, settings, tools, sidebar
 ├── Cargo.toml
 ├── README.md
 └── README.tr.md
@@ -152,7 +172,8 @@ Larp-Launcher/
 
 ## Credits
 
-- [larpcity/larp](https://github.com/larpcity/larp) — the project this launcher builds and runs
+- [larpcity/larp](https://github.com/larpcity/larp) — LarpCity, the project this launcher builds and runs
+- [larpcity/larpcity-neo](https://github.com/larpcity/larpcity-neo) — LarpCity Neo
 - The [Inter](https://github.com/rsms/inter) font, under the [SIL Open Font License](assets/fonts/Inter-LICENSE.txt)
 
 ## Disclaimer
