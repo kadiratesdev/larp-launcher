@@ -31,10 +31,17 @@ pub enum ToolId {
     Msvc,
     Dxc,
     Rust,
+    CMake,
+    Ninja,
 }
 
 impl ToolId {
     pub const ALL: [ToolId; 4] = [ToolId::Git, ToolId::Msvc, ToolId::Dxc, ToolId::Rust];
+    pub const NEO: [ToolId; 6] = [ToolId::Git, ToolId::Msvc, ToolId::Dxc, ToolId::Rust, ToolId::CMake, ToolId::Ninja];
+
+    pub fn for_edition(edition: crate::edition::GameEdition) -> &'static [ToolId] {
+        if edition.is_neo() { &Self::NEO } else { &Self::ALL }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -42,6 +49,8 @@ impl ToolId {
             ToolId::Msvc => tr("MSVC C++ Build Tools"),
             ToolId::Dxc => tr("Windows SDK (DXC)"),
             ToolId::Rust => tr("Rust (rustup + toolchain)"),
+            ToolId::CMake => "CMake 3.28+",
+            ToolId::Ninja => "Ninja",
         }
     }
 
@@ -51,6 +60,8 @@ impl ToolId {
             ToolId::Msvc => tr("Rust'ın MSVC hedefi için derleyici ve link.exe"),
             ToolId::Dxc => tr("Shader'ları derleyen dxc.exe (Windows 10/11 SDK)"),
             ToolId::Rust => tr("cargo ile derleme; repo'nun sabitlediği toolchain kurulur"),
+            ToolId::CMake => tr("Neo'yu CMake ile yapılandırmak için"),
+            ToolId::Ninja => tr("CMake'in Ninja üretecini çalıştırmak için"),
         }
     }
 
@@ -60,6 +71,8 @@ impl ToolId {
             ToolId::Msvc => "Microsoft.VisualStudio.2022.BuildTools",
             ToolId::Dxc => "Microsoft.WindowsSDK.10.0.26100",
             ToolId::Rust => "Rustlang.Rustup",
+            ToolId::CMake => "Kitware.CMake",
+            ToolId::Ninja => "Ninja-build.Ninja",
         }
     }
 }
@@ -106,6 +119,14 @@ pub fn tool_status(id: ToolId, rep: &ToolchainReport, extra: &ExtraDetect) -> (b
             }
             (have && tc_ok, d)
         }
+        ToolId::CMake => match &rep.cmake_version {
+            Some(v) => (true, v.clone()),
+            None => (false, tr("cmake bulunamadı").into()),
+        },
+        ToolId::Ninja => match &rep.ninja_version {
+            Some(v) => (true, v.clone()),
+            None => (false, tr("ninja bulunamadı").into()),
+        },
     }
 }
 
@@ -473,6 +494,8 @@ fn run_install(items: Vec<InstallItem>, extra: ExtraDetect, tx: Sender<InstallEv
         ToolId::Msvc => 1,
         ToolId::Dxc => 2,
         ToolId::Rust => 3,
+        ToolId::CMake => 4,
+        ToolId::Ninja => 5,
     });
 
     let mut cancelled = false;
@@ -488,6 +511,8 @@ fn run_install(items: Vec<InstallItem>, extra: ExtraDetect, tx: Sender<InstallEv
             ToolId::Msvc => install_msvc(&ctx, it.force),
             ToolId::Dxc => install_dxc(&ctx, it.force),
             ToolId::Rust => install_rust(&mut ctx, it.force),
+            ToolId::CMake => install_cmake(&ctx, it.force),
+            ToolId::Ninja => install_ninja(&ctx, it.force),
         };
         match res {
             Ok(()) => {
@@ -603,6 +628,40 @@ fn install_dxc(ctx: &Ctx, force: bool) -> Result<(), String> {
         &file,
         &["--quiet", "--wait", "--norestart", "--nocache", "--add", SDK_COMPONENT],
     )
+}
+
+fn install_cmake(ctx: &Ctx, force: bool) -> Result<(), String> {
+    if ctx.use_winget {
+        return winget_install(ctx, ToolId::CMake.winget_id(), force, None);
+    }
+    let file = download(
+        ctx,
+        "https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-windows-x86_64.msi",
+        "cmake-installer.msi",
+    )?;
+    let msiexec = PathBuf::from(r"C:\Windows\System32\msiexec.exe");
+    run_elevated(ctx, &msiexec, &["/i", &file.to_string_lossy(), "/qn", "/norestart"])
+}
+
+fn install_ninja(ctx: &Ctx, force: bool) -> Result<(), String> {
+    if ctx.use_winget {
+        return winget_install(ctx, ToolId::Ninja.winget_id(), force, None);
+    }
+    let file = download(
+        ctx,
+        "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip",
+        "ninja-win.zip",
+    )?;
+    let dest_dir = crate::builder::launcher_tools_dir();
+    std::fs::create_dir_all(&dest_dir).map_err(|e| tf!("Araç klasörü oluşturulamadı: {0}", e))?;
+    let f = std::fs::File::open(&file).map_err(|e| tf!("Zip açılamadı: {0}", e))?;
+    let mut ar = zip::ZipArchive::new(f).map_err(|e| tf!("Zip okunamadı: {0}", e))?;
+    let mut entry = ar.by_name("ninja.exe").map_err(|_| tr("Zip içinde ninja.exe yok").to_string())?;
+    let dest = dest_dir.join("ninja.exe");
+    let mut out = std::fs::File::create(&dest).map_err(|e| tf!("Yazma hatası: {0}", e))?;
+    std::io::copy(&mut entry, &mut out).map_err(|e| tf!("Yazma hatası: {0}", e))?;
+    ctx.log(tf!("ninja.exe kuruldu: {0}", dest.display()));
+    Ok(())
 }
 
 fn install_rust(ctx: &mut Ctx, force: bool) -> Result<(), String> {

@@ -98,6 +98,7 @@ larp has its own mods loader: at start it loads every `.dll` and `.asi` that sit
 - **Add mod** copies picked `.dll`/`.asi` files or a mod zip into `mods\` (a single top folder in the zip is stripped, unsafe paths are skipped). A Turkish patch zip is routed to the Turkish patch installer.
 - **Turkish patch**: new installs go to `mods\winmm.dll` + `mods\siriusceviri.com.bin` (the patch reads its `.bin` and writes `tr_yama.log` next to its own DLL). An existing install in `bin\` keeps working where it is; **Move the patch from bin\ into mods\** is an explicit action that copies and verifies the files first and then moves the originals to `bin\patch-backup\<date>-mods\`.
 - **MFG Unlocker**: new installs go to `mods\mfg\winmm.dll`. It must load before the D3D12 device and is itself a `winmm.dll`, so it does not sit in `mods\` itself; with MFG Unlocker on, the launcher passes it to larp as `LARP_MFG_UNLOCKER_DLL`. An existing `bin\mfg\winmm.dll` is updated in place and larp keeps finding it by itself.
+- **Kerosene**: the Mods page installs the official [Kerosene](https://github.com/ACDevkit/Kerosene) larp package (`Kerosene-*-larp.zip`) after a SHA-256 check. It places `mods\ViceHook.dll`, `mods\Kerosene.asi`, the `mods\Kerosene\` data folder, and the `bin\xinput1_4.dll` loader. The in-game menu opens with F5. Disable moves the modules to `mods\disabled\`; settings in `mods\Kerosene\` stay. A `bin\xinput1_4.dll` that was already there is set aside and put back on remove.
 
 ## Installation
 

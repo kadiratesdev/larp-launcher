@@ -73,6 +73,15 @@ impl LarpVersionsUi {
         }
     }
 
+    /// Drop the cached larpcity/larp release list so a project switch cannot install it here.
+    pub fn reset_remote(&mut self) {
+        self.releases.clear();
+        self.loaded = false;
+        self.list_error = None;
+        self.loading = false;
+        self.dirty = true;
+    }
+
     /// Load the release list once (update alerts, dashboard); later loads are explicit.
     pub fn ensure_list(&mut self, p: &crate::config::PathConfig, token: String) {
         if !self.loaded {
@@ -293,6 +302,10 @@ fn start_download(app: &mut LarpLauncherApp, rel: GhRelease) {
 
 /// One click from the update banner: download (if needed), verify, activate.
 pub fn start_install_and_activate(app: &mut LarpLauncherApp, rel: GhRelease) {
+    if app.config.edition.is_neo() {
+        app.push_toast(tr("Neo klasörüne klasik larp sürüm paketi kurulmaz."), true);
+        return;
+    }
     if let Some(r) = blocked_reason(app) {
         app.push_toast(r, true);
         return;
@@ -338,6 +351,18 @@ pub fn active_label(app: &LarpLauncherApp) -> String {
 
 /// Dashboard line: active game version + a button to the page.
 pub fn dashboard_line(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    if app.config.edition.is_neo() {
+        ui.horizontal_wrapped(|ui| {
+            status_pill(ui, "LarpCity Neo", pal::INFO);
+            ui.label(
+                RichText::new(app.config.paths.larp_dir.clone())
+                    .font(mono_font(11.5))
+                    .color(pal::TEXT_MUTED),
+            );
+        });
+        ui.add_space(10.0);
+        return;
+    }
     app.larp_versions.ensure_local(&app.config.paths);
     let label = active_label(app);
     if label.is_empty() {
@@ -358,6 +383,32 @@ pub fn dashboard_line(app: &mut LarpLauncherApp, ui: &mut Ui) {
 }
 
 pub fn show_larp_versions_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    if app.config.edition.is_neo() {
+        ui.label(RichText::new(tr("Neo klasörü")).font(display_font(22.0)).color(pal::TEXT_PRIMARY));
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(tr("Bu ekran LarpCity Neo'ya aittir. larpcity/larp sürüm paketleri buraya kurulmaz; onlar diğer projede kalır."))
+                .font(body_font(13.0))
+                .color(pal::TEXT_SECONDARY),
+        );
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(tr("Neo'yu derlemek için Derleme sekmesini kullanın. Çıktı yalnızca bu projenin klasörüne yazılır."))
+                .font(body_font(13.0))
+                .color(pal::TEXT_SECONDARY),
+        );
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(app.config.paths.larp_path().display().to_string())
+                .font(mono_font(12.0))
+                .color(pal::TEXT_PRIMARY),
+        );
+        ui.add_space(12.0);
+        if ui.button(tr("Derlemeye git")).clicked() {
+            app.active_tab = NavTab::Build;
+        }
+        return;
+    }
     app.larp_versions.ensure_local(&app.config.paths);
     if !app.larp_versions.loaded {
         let token = app.config.github_token.clone();

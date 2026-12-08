@@ -22,6 +22,15 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             );
 
             ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.add_space(18.0);
+                ui.label(
+                    egui::RichText::new(app.config.edition.label())
+                        .font(bold_font(12.0))
+                        .color(pal::ACCENT),
+                );
+            });
+            ui.add_space(8.0);
 
             // 2. Navigation
             let updates_ahead = app.commits_ahead();
@@ -69,6 +78,14 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
 
             ui.spacing_mut().item_spacing.y = 2.0;
             for (tab, label, icon, badge) in nav_items {
+                if app.config.edition.is_neo() && tab == NavTab::Mods {
+                    continue;
+                }
+                let label = if app.config.edition.is_neo() && tab == NavTab::LarpVersions {
+                    tr("Neo klasörü")
+                } else {
+                    label
+                };
                 let selected = app.active_tab == tab;
                 if sidebar_nav_button(ui, label, icon, selected, badge.as_deref()).clicked() {
                     app.active_tab = tab;

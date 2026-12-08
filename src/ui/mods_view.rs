@@ -34,6 +34,16 @@ enum Action {
 }
 
 pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    if app.config.edition.is_neo() {
+        ui.label(egui::RichText::new(tr("Modlar")).font(display_font(22.0)).color(pal::TEXT_PRIMARY));
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(tr("LarpCity Neo henüz mod yükleyici, trainer ve Türkçe yama taşımıyor. Bu ekran yalnızca LarpCity projesindedir."))
+                .font(body_font(13.0))
+                .color(pal::TEXT_SECONDARY),
+        );
+        return;
+    }
     // Files can change outside the launcher (Explorer, other tools): rescan every few seconds.
     let stale = app.mods.dirty
         || app.mods.report.is_none()
@@ -229,6 +239,9 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
             ui.add_space(10.0);
             trainer_card(app, ui);
+
+            ui.add_space(10.0);
+            kerosene_card(app, ui);
 
             ui.add_space(10.0);
             optiscaler_card(app, ui);
@@ -454,6 +467,134 @@ fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         Some(T::Disable) => app.trainer.start_disable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
         Some(T::Enable) => app.trainer.start_enable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
         Some(T::Check) => app.trainer.check(app.config.github_token.clone()),
+        None => {}
+    }
+}
+
+/// Kerosene card: one-click install of the official larp zip (ViceHook + asi + data + xinput loader).
+fn kerosene_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    use crate::kerosene;
+    app.kerosene.ensure_checked(app.config.github_token.clone());
+    let st = app.kerosene.status.clone();
+    let latest = app.kerosene.latest.clone();
+    let up_to_date = kerosene::is_latest(&st, latest.as_ref());
+    let blocked = app.is_game_running() || app.is_building();
+    let can = !blocked && !app.kerosene.busy;
+
+    enum T {
+        Install,
+        Disable,
+        Enable,
+        Check,
+    }
+    let mut act: Option<T> = None;
+
+    card(ui, Some(pal::PINK), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            title(ui, tr("Trainer: Kerosene"));
+            if st.active() {
+                match up_to_date {
+                    Some(true) => status_pill(ui, tr("Kurulu · güncel"), pal::MINT),
+                    Some(false) => status_pill(ui, tr("Kurulu · güncelleme var"), pal::GOLD),
+                    None => status_pill(ui, tr("Kurulu"), pal::MINT),
+                }
+            } else if st.partial() {
+                status_pill(ui, tr("Eksik kurulum"), pal::GOLD);
+            } else if st.disabled {
+                status_pill(ui, tr("Devre dışı (mods\\disabled)"), pal::TEXT_SECONDARY);
+            } else {
+                status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
+            }
+            if let Some(t) = &st.installed_tag {
+                status_pill(ui, t, pal::TEXT_SECONDARY);
+            }
+        });
+        ui.add_space(4.0);
+        muted(
+            ui,
+            tr("Kerosene hikaye modu menüsü: larp altında F5 ile açılır (kol: RB + D-pad sol). Araç ve karakter spawn, dolap, ışınlanma, god mode ve silah. Resmî GitHub larp paketi SHA-256 ile doğrulanır; mods\\ViceHook.dll, mods\\Kerosene.asi, mods\\Kerosene\\ ve yükleyici bin\\xinput1_4.dll konur. Ayarlar güncellemede durur, Kaldır dosyaları silmez."),
+        );
+        muted(
+            ui,
+            tr("Yükleyici, larp açılırken ViceHook'u başlatır; böylece menü Türkçe yamanın victory.exe adından önce larp'ı tanır. LARP_NO_MODS=1 bu yükleyiciyi durdurmaz. Fazladan Kerosene veya ViceHook kopyası mods\\disabled\\ içine taşınır. World Smith ile birlikte durabilir: onun menüsü F8."),
+        );
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            let ver = latest.as_ref().map(|r| r.tag.clone());
+            if st.active() {
+                if up_to_date == Some(false) {
+                    let label = ver.as_ref().map(|v| tf!("Güncelle ({0})", v)).unwrap_or_else(|| tr("Güncelle").to_string());
+                    if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
+                        act = Some(T::Install);
+                    }
+                }
+                if ui.add_enabled(can, egui::Button::new(tr("Kaldır (devre dışı bırak)"))).clicked() {
+                    act = Some(T::Disable);
+                }
+            } else if st.partial() {
+                let label = ver.as_ref().map(|v| tf!("Kur ({0})", v)).unwrap_or_else(|| tr("Kur").to_string());
+                if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
+                    act = Some(T::Install);
+                }
+                if ui.add_enabled(can, egui::Button::new(tr("Kaldır (devre dışı bırak)"))).clicked() {
+                    act = Some(T::Disable);
+                }
+            } else {
+                if st.disabled && ui.add_enabled(can, egui::Button::new(tr("Etkinleştir"))).clicked() {
+                    act = Some(T::Enable);
+                }
+                let label = ver.as_ref().map(|v| tf!("Kur ({0})", v)).unwrap_or_else(|| tr("Kur").to_string());
+                if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
+                    act = Some(T::Install);
+                }
+            }
+            if ui.add_enabled(!app.kerosene.checking, egui::Button::new(tr("Güncellemeyi denetle"))).clicked() {
+                act = Some(T::Check);
+            }
+            if ui.button("GitHub").clicked() {
+                let _ = open::that(kerosene::PAGE);
+            }
+        });
+        ui.add_space(4.0);
+        if app.kerosene.checking {
+            muted(ui, tr("En yeni sürüm sorgulanıyor…"));
+        } else if let Some(r) = &latest {
+            muted(ui, tf!("En yeni sürüm: {0}", r.tag));
+        } else if let Some(e) = &app.kerosene.latest_error {
+            muted(ui, tf!("Sürüm bilgisi alınamadı: {0}", e));
+        }
+        if st.active() && !st.data {
+            muted(ui, tr("mods\\Kerosene\\ veri klasörü yok. Kur ile yeniden yerleştirin."));
+        }
+        if app.config.launch.no_mods && (st.xinput || st.active()) {
+            muted(ui, tr("LARP_NO_MODS=1 açık: larp mods klasörünü yüklemez, ama Kerosene'in bin\\xinput1_4.dll yükleyicisi ViceHook'u yine başlatır."));
+        }
+        for extra in &st.extras {
+            ui.add(egui::Label::new(egui::RichText::new(tf!("Başka bir kopya var: {0}. İki kopya aynı işi iki kez yapar.", extra.display())).font(body_font(12.0)).color(pal::GOLD)).wrap());
+        }
+        if blocked {
+            muted(ui, tr("Oyun veya derleme çalışırken Kerosene kurulamaz ve kaldırılamaz."));
+        }
+        if app.kerosene.busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                muted(ui, tr("Çalışıyor…"));
+            });
+        }
+        for (is_err, line) in &app.kerosene.log {
+            ui.add(egui::Label::new(egui::RichText::new(line).font(body_font(12.0)).color(if *is_err { pal::DANGER } else { pal::TEXT_BODY })).wrap());
+        }
+    });
+
+    match act {
+        Some(T::Install) => {
+            if let Some(r) = latest {
+                app.kerosene.start_install(app.config.paths.clone(), r, app.config.paths.active_exe_name.clone());
+            }
+        }
+        Some(T::Disable) => app.kerosene.start_disable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Enable) => app.kerosene.start_enable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Check) => app.kerosene.check(app.config.github_token.clone()),
         None => {}
     }
 }

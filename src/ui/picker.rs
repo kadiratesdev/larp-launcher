@@ -1,0 +1,297 @@
+//! Startup screen: pick LarpCity or LarpCity Neo.
+//!
+//! Width is taken once from the window and never from `available_width()` inside
+//! the scroll contents. Sizing cards from the live available width made the
+//! screen grow sideways every frame.
+
+use crate::app::LarpLauncherApp;
+use crate::edition::GameEdition;
+use crate::i18n::tr;
+use crate::theme::{self, body_font, bold_font, display_font, mono_font, pal};
+use crate::ui::short_path;
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+
+const HEADER_H: f32 = 244.0;
+const CARD_H: f32 = 316.0;
+const GAP: f32 = 18.0;
+
+struct Row {
+    two_col: bool,
+    card_w: f32,
+    row_w: f32,
+}
+
+fn row_for(view_w: f32) -> Row {
+    let usable = (view_w - 56.0).max(280.0);
+    let two_col = usable >= 720.0;
+    let card_w = if two_col {
+        ((usable.min(880.0)) - GAP) * 0.5
+    } else {
+        usable.min(440.0)
+    };
+    let row_w = if two_col { card_w * 2.0 + GAP } else { card_w };
+    Row { two_col, card_w, row_w }
+}
+
+fn block_height(view_w: f32) -> f32 {
+    let row = row_for(view_w);
+    let cards = if row.two_col { CARD_H } else { CARD_H * 2.0 + GAP };
+    HEADER_H + 12.0 + cards
+}
+
+pub fn show_picker(app: &mut LarpLauncherApp, ctx: &egui::Context) {
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE.fill(pal::BG_DEEP))
+        .show(ctx, |ui| {
+            let bounds = ui.max_rect();
+            let view_w = bounds.width().max(320.0);
+            let body_h = block_height(view_w);
+            let fits = body_h + 48.0 <= bounds.height();
+            // Leave a sliver so a vertical scrollbar cannot force a second, horizontal one.
+            let content_w = if fits { view_w } else { (view_w - 12.0).max(300.0) };
+
+            egui::ScrollArea::vertical()
+                .id_salt("project_picker")
+                .auto_shrink([false, false])
+                .scroll_bar_visibility(if fits {
+                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+                } else {
+                    egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+                })
+                .show(ui, |ui| {
+                    ui.set_max_width(content_w);
+                    let extra = (bounds.height() - body_h).max(0.0);
+                    ui.add_space((extra * 0.32).clamp(16.0, 96.0));
+
+                    let (head, _) = ui.allocate_exact_size(Vec2::new(content_w, HEADER_H), Sense::hover());
+                    paint_header(ui, head);
+
+                    ui.add_space(12.0);
+                    let row = row_for(content_w);
+                    let cards_h = if row.two_col { CARD_H } else { CARD_H * 2.0 + GAP };
+                    let (slot, _) = ui.allocate_exact_size(Vec2::new(content_w, cards_h), Sense::hover());
+                    let x = slot.center().x - row.row_w * 0.5;
+                    let larp = Rect::from_min_size(Pos2::new(x, slot.top()), Vec2::new(row.card_w, CARD_H));
+                    let neo = if row.two_col {
+                        Rect::from_min_size(
+                            Pos2::new(x + row.card_w + GAP, slot.top()),
+                            Vec2::new(row.card_w, CARD_H),
+                        )
+                    } else {
+                        Rect::from_min_size(
+                            Pos2::new(x, slot.top() + CARD_H + GAP),
+                            Vec2::new(row.card_w, CARD_H),
+                        )
+                    };
+
+                    let mut picked = None;
+                    if project_card(ui, app, GameEdition::Larp, larp) {
+                        picked = Some(GameEdition::Larp);
+                    }
+                    if project_card(ui, app, GameEdition::Neo, neo) {
+                        picked = Some(GameEdition::Neo);
+                    }
+                    ui.add_space(24.0);
+                    if let Some(ed) = picked {
+                        app.enter_mode(ed, true);
+                    }
+                });
+        });
+}
+
+fn paint_header(ui: &egui::Ui, rect: Rect) {
+    let painter = ui.painter();
+    let cx = rect.center().x;
+    let logo = 64.0;
+    let logo_center = Pos2::new(cx, rect.top() + 40.0);
+    painter.circle_filled(logo_center, 46.0, pal::with_alpha(pal::ACCENT, 22));
+    painter.circle_filled(logo_center, 30.0, pal::with_alpha(pal::ACCENT, 16));
+    let logo_rect = Rect::from_center_size(logo_center, Vec2::splat(logo));
+    theme::paint_flamingo(ui, logo_rect, &theme::flamingo_handle(ui));
+
+    painter.text(
+        Pos2::new(cx, rect.top() + 108.0),
+        Align2::CENTER_CENTER,
+        tr("Larp Launcher"),
+        display_font(28.0),
+        pal::TEXT_PRIMARY,
+    );
+    painter.text(
+        Pos2::new(cx, rect.top() + 138.0),
+        Align2::CENTER_CENTER,
+        tr("Proje seçin"),
+        bold_font(14.0),
+        pal::ACCENT,
+    );
+
+    let blurb = tr("İki proje ayrı klasör, ayrı kaynak ve ayrı ayar kullanır. Biri diğerinin kurulumuna yazmaz.");
+    let wrap = (rect.width() - 80.0).clamp(240.0, 560.0);
+    let galley = painter.layout(blurb.to_string(), body_font(13.5), pal::TEXT_SECONDARY, wrap);
+    painter.galley(
+        Pos2::new(cx - galley.size().x * 0.5, rect.top() + 158.0),
+        galley,
+        pal::TEXT_SECONDARY,
+    );
+}
+
+fn project_card(ui: &mut egui::Ui, app: &LarpLauncherApp, edition: GameEdition, rect: Rect) -> bool {
+    let ws = match edition {
+        GameEdition::Larp => &app.config.larp_ws,
+        GameEdition::Neo => &app.config.neo_ws,
+    };
+    let last = app.config.edition == edition;
+    let accent = if edition.is_neo() { pal::INFO } else { pal::ACCENT };
+    let response = ui.interact(rect, egui::Id::new(("project_card", edition.label())), Sense::click());
+    let hot = response.hovered() || response.is_pointer_button_down_on();
+    let painter = ui.painter();
+
+    let fill = if response.is_pointer_button_down_on() {
+        pal::BG_RAISED
+    } else if hot {
+        pal::BG_CARD_HOVER
+    } else {
+        pal::BG_CARD
+    };
+    let radius = CornerRadius::same(14);
+    painter.rect_filled(rect, radius, fill);
+    theme::paint_rounded_hgradient(
+        painter,
+        rect.shrink(1.0),
+        13.0,
+        rect.width() * 0.45,
+        pal::with_alpha(accent, 0),
+        pal::with_alpha(accent, if hot { 36 } else { 18 }),
+    );
+    let stroke = if hot || last { accent } else { pal::BORDER_SUBTLE };
+    let width = if last { 1.5 } else { 1.0 };
+    painter.rect_stroke(rect, radius, Stroke::new(width, stroke), StrokeKind::Inside);
+
+    let rail = Rect::from_min_size(
+        Pos2::new(rect.left() + 1.0, rect.top() + 18.0),
+        Vec2::new(3.0, 36.0),
+    );
+    painter.rect_filled(rail, CornerRadius::same(2), accent);
+
+    let mark = Rect::from_min_size(Pos2::new(rect.left() + 20.0, rect.top() + 20.0), Vec2::splat(52.0));
+    painter.rect_filled(mark, CornerRadius::same(12), pal::with_alpha(accent, 28));
+    if edition.is_neo() {
+        painter.text(
+            mark.center(),
+            Align2::CENTER_CENTER,
+            "C++",
+            bold_font(16.0),
+            accent,
+        );
+    } else {
+        let bird = Rect::from_center_size(mark.center(), Vec2::splat(36.0));
+        theme::paint_flamingo(ui, bird, &theme::flamingo_handle(ui));
+    }
+
+    let mut chip_left = rect.right() - 16.0;
+    if last {
+        let label = tr("Son kullanılan");
+        let galley = painter.layout_no_wrap(label.to_string(), bold_font(11.0), accent);
+        let chip = Vec2::new(galley.size().x + 16.0, 22.0);
+        chip_left = rect.right() - 16.0 - chip.x;
+        let chip_rect = Rect::from_min_size(Pos2::new(chip_left, rect.top() + 22.0), chip);
+        painter.rect_filled(chip_rect, CornerRadius::same(11), pal::with_alpha(accent, 32));
+        painter.galley(
+            Pos2::new(chip_rect.left() + 8.0, chip_rect.center().y - galley.size().y * 0.5),
+            galley,
+            accent,
+        );
+        chip_left -= 10.0;
+    }
+
+    let title_x = mark.right() + 14.0;
+    let text_w = (chip_left - title_x).max(40.0);
+    let title_clip = Rect::from_min_size(Pos2::new(title_x, mark.top()), Vec2::new(text_w, mark.height()));
+    let clipped = painter.with_clip_rect(title_clip);
+    clipped.text(
+        Pos2::new(title_x, mark.top() + 16.0),
+        Align2::LEFT_CENTER,
+        edition.label(),
+        display_font(20.0),
+        pal::TEXT_PRIMARY,
+    );
+    clipped.text(
+        Pos2::new(title_x, mark.bottom() - 12.0),
+        Align2::LEFT_CENTER,
+        &ws.build.repo_slug,
+        mono_font(12.0),
+        pal::TEXT_SECONDARY,
+    );
+
+    let summary_w = rect.width() - 40.0;
+    let summary = painter.layout(
+        edition.summary().to_string(),
+        body_font(13.0),
+        pal::TEXT_SECONDARY,
+        summary_w,
+    );
+    let summary_clip = Rect::from_min_size(
+        Pos2::new(rect.left() + 20.0, rect.top() + 88.0),
+        Vec2::new(summary_w, 58.0),
+    );
+    let clipped = painter.with_clip_rect(summary_clip);
+    clipped.galley(summary_clip.left_top(), summary, pal::TEXT_SECONDARY);
+
+    let line_y = rect.top() + 156.0;
+    painter.line_segment(
+        [Pos2::new(rect.left() + 20.0, line_y), Pos2::new(rect.right() - 20.0, line_y)],
+        Stroke::new(1.0, pal::BORDER_SUBTLE),
+    );
+
+    path_row(ui, rect, 170.0, tr("Klasör:"), &ws.paths.larp_dir);
+    path_row(ui, rect, 214.0, tr("Kaynak:"), &ws.paths.source_dir);
+
+    let btn = Rect::from_min_size(
+        Pos2::new(rect.left() + 16.0, rect.bottom() - 58.0),
+        Vec2::new(rect.width() - 32.0, 40.0),
+    );
+    let btn_fill = if response.is_pointer_button_down_on() {
+        pal::lerp(accent, Color32::BLACK, 0.12)
+    } else if hot {
+        pal::lerp(accent, Color32::WHITE, 0.10)
+    } else {
+        accent
+    };
+    painter.rect_filled(btn, CornerRadius::same(8), btn_fill);
+    painter.text(
+        btn.center(),
+        Align2::CENTER_CENTER,
+        tr("Bu projeyle devam et"),
+        bold_font(13.5),
+        Color32::WHITE,
+    );
+
+    if hot {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
+}
+
+fn path_row(ui: &egui::Ui, card: Rect, dy: f32, label: &str, path: &str) {
+    let painter = ui.painter();
+    let y = card.top() + dy;
+    painter.text(
+        Pos2::new(card.left() + 20.0, y),
+        Align2::LEFT_CENTER,
+        label,
+        body_font(11.5),
+        pal::TEXT_MUTED,
+    );
+    let shown = if path.trim().is_empty() {
+        "—".to_string()
+    } else {
+        let budget = ((card.width() - 40.0) / 7.2) as usize;
+        short_path(path, budget.clamp(18, 48))
+    };
+    painter.text(
+        Pos2::new(card.left() + 20.0, y + 18.0),
+        Align2::LEFT_CENTER,
+        shown,
+        mono_font(12.0),
+        pal::TEXT_BODY,
+    );
+}

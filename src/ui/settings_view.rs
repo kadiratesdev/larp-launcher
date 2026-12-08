@@ -256,6 +256,13 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 .font(bold_font(14.5))
                 .color(pal::TEXT_PRIMARY),
         );
+        if app.config.edition.is_neo() {
+            ui.label(
+                egui::RichText::new(tr("Bu dizinler yalnızca LarpCity Neo'ya aittir. LarpCity klasörü bu projeden değiştirilmez."))
+                    .font(body_font(12.0))
+                    .color(pal::TEXT_SECONDARY),
+            );
+        }
         ui.add_space(8.0);
 
         let larp_ok = app.config.paths.larp_path().is_dir();
@@ -474,6 +481,7 @@ fn combo_str(
 
 fn show_console_perf_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
     let mut changed = false;
+    let neo = app.config.edition.is_neo();
     let l = &mut app.config.launch;
 
     card(ui, Some(pal::PINK), |ui| {
@@ -547,22 +555,30 @@ fn show_console_perf_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 ui.end_row();
 
                 ui.label(tr("Arayüz Dili (LARP_LANGUAGE / --lang):"));
-                changed |= combo_str(
-                    ui,
-                    "set_lang",
-                    &mut l.language,
-                    &[
-                        ("auto", tr("Otomatik (Sistem)")),
-                        ("tr", tr("Türkçe (tr)")),
-                        ("en", tr("English (en)")),
-                        ("de", tr("Deutsch (de)")),
-                        ("fr", tr("Français (fr)")),
-                        ("es", tr("Español (es)")),
-                        ("pl", tr("Polski (pl)")),
-                        ("pt-BR", tr("Português (pt-BR)")),
-                        ("zh-CN", tr("简体中文 (zh-CN)")),
-                    ],
-                );
+                if neo {
+                    ui.label(
+                        egui::RichText::new(tr("LarpCity Neo --lang kabul etmez. Dil ayarı yalnızca LarpCity projesindedir."))
+                            .font(body_font(12.0))
+                            .color(pal::TEXT_SECONDARY),
+                    );
+                } else {
+                    changed |= combo_str(
+                        ui,
+                        "set_lang",
+                        &mut l.language,
+                        &[
+                            ("auto", tr("Otomatik (Sistem)")),
+                            ("tr", tr("Türkçe (tr)")),
+                            ("en", tr("English (en)")),
+                            ("de", tr("Deutsch (de)")),
+                            ("fr", tr("Français (fr)")),
+                            ("es", tr("Español (es)")),
+                            ("pl", tr("Polski (pl)")),
+                            ("pt-BR", tr("Português (pt-BR)")),
+                            ("zh-CN", tr("简体中文 (zh-CN)")),
+                        ],
+                    );
+                }
                 ui.end_row();
 
                 ui.label(tr("İntro Atlama (-skipToIIS):"));

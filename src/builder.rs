@@ -28,6 +28,8 @@ pub struct ToolchainReport {
     pub rustup_toolchains: Vec<String>,
     pub dxc_path: Option<PathBuf>,
     pub vs_build_tools_found: bool,
+    pub cmake_version: Option<String>,
+    pub ninja_version: Option<String>,
 }
 
 impl ToolchainReport {
@@ -45,6 +47,7 @@ pub enum BuildPhase {
     Cloning,
     Fetching,
     Testing,
+    Configuring,
     Compiling,
     Archiving,
     SyncingShaders,
@@ -60,7 +63,8 @@ impl BuildPhase {
             BuildPhase::Cloning => tr("Repo klonlanıyor..."),
             BuildPhase::Fetching => tr("Güncel commitler çekiliyor..."),
             BuildPhase::Testing => tr("Testler çalıştırılıyor..."),
-            BuildPhase::Compiling => tr("Cargo derleme (larp.exe + shaderlar)..."),
+            BuildPhase::Configuring => tr("CMake yapılandırılıyor..."),
+            BuildPhase::Compiling => tr("Derleniyor..."),
             BuildPhase::Archiving => tr("Eski sürüm arşivleniyor ve yeni sürüm kuruluyor..."),
             BuildPhase::SyncingShaders => tr("Replacement shaderlar senkronize ediliyor..."),
             BuildPhase::Done => tr("Derleme ve kurulum tamamlandı!"),
@@ -173,6 +177,8 @@ pub fn detect_toolchain(dxc_override: &str) -> ToolchainReport {
     let vs_build_tools_found = Path::new(r"C:\Program Files\Microsoft Visual Studio").exists()
         || Path::new(r"C:\Program Files (x86)\Microsoft Visual Studio").exists()
         || run_capture("where.exe", &["link.exe"], None).is_some();
+    let cmake_version = find_cmake().as_deref().and_then(version_line);
+    let ninja_version = find_ninja().as_deref().and_then(version_line);
 
     ToolchainReport {
         git_version,
@@ -181,6 +187,8 @@ pub fn detect_toolchain(dxc_override: &str) -> ToolchainReport {
         rustup_toolchains,
         dxc_path,
         vs_build_tools_found,
+        cmake_version,
+        ninja_version,
     }
 }
 
@@ -277,12 +285,13 @@ fn run_streaming_command(
 pub fn spawn_build_pipeline(
     paths: PathConfig,
     build: BuildConfig,
+    edition: crate::edition::GameEdition,
     tx: Sender<BuildEvent>,
     cancel: Arc<AtomicBool>,
 ) {
     thread::spawn(move || {
         let started = Instant::now();
-        let res = execute_pipeline(&paths, &build, &tx, &cancel, started);
+        let res = execute_pipeline(&paths, &build, edition, &tx, &cancel, started);
         match res {
             Ok(outcome) => {
                 let _ = tx.send(BuildEvent::Phase(BuildPhase::Done));
@@ -309,6 +318,7 @@ pub fn spawn_build_pipeline(
 fn execute_pipeline(
     paths: &PathConfig,
     build: &BuildConfig,
+    edition: crate::edition::GameEdition,
     tx: &Sender<BuildEvent>,
     cancel: &Arc<AtomicBool>,
     started: Instant,
@@ -329,22 +339,23 @@ fn execute_pipeline(
             fraction: 0.05,
             detail: tf!("Klonlanıyor: {0} ({1})", repo_url, branch),
         });
+        let recurse = if edition.is_neo() { " --recurse-submodules" } else { "" };
         let _ = tx.send(BuildEvent::Log(format!(
-            "> git clone --branch {branch} {repo_url} {}",
+            "> git clone --branch {branch}{recurse} {repo_url} {}",
             source_dir.display()
         )));
         if let Some(parent) = source_dir.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| tf!("Kaynak üst klasörü oluşturulamadı: {0}", e))?;
         }
+        let mut clone_args = vec!["clone".to_string(), "--branch".to_string(), branch.to_string()];
+        if edition.is_neo() {
+            clone_args.push("--recurse-submodules".to_string());
+        }
+        clone_args.push(repo_url.to_string());
+        clone_args.push(source_dir.to_string_lossy().to_string());
         let mut cmd = hidden_command("git");
-        cmd.args([
-            "clone",
-            "--branch",
-            branch,
-            repo_url,
-            &source_dir.to_string_lossy(),
-        ]);
+        cmd.args(&clone_args);
         run_streaming_command(cmd, tx, cancel, 0.05, 0.15)?;
     } else {
         let _ = tx.send(BuildEvent::Phase(BuildPhase::Fetching));
@@ -418,72 +429,17 @@ fn execute_pipeline(
         "[GIT] {}", tf!("Aktif commit: {0} — {1}", short_sha, commit_message)
     )));
 
-    // 2. Optional workspace tests
-    if build.run_tests_before_build {
-        let _ = tx.send(BuildEvent::Phase(BuildPhase::Testing));
-        let _ = tx.send(BuildEvent::Progress {
-            fraction: 0.22,
-            detail: tr("cargo test --workspace çalışıyor...").to_string(),
-        });
-        let mut test_cmd = build_cargo_command(&source_dir, build);
-        test_cmd.args(["test", "--workspace"]);
-        let _ = tx.send(BuildEvent::Log("> cargo test --workspace".to_string()));
-        run_streaming_command(test_cmd, tx, cancel, 0.22, 0.13)?;
+    let has_cmake = source_dir.join("CMakeLists.txt").is_file();
+    let has_cargo = source_dir.join("Cargo.toml").is_file();
+    if let Some(msg) = crate::edition::source_mismatch(edition, has_cmake, has_cargo) {
+        return Err(msg.to_string());
     }
 
-    // 3. Cargo Build
-    let _ = tx.send(BuildEvent::Phase(BuildPhase::Compiling));
-    let mut cargo_args: Vec<String> = vec!["build".to_string()];
-    match build.profile {
-        BuildProfile::Release => cargo_args.push("--release".to_string()),
-        BuildProfile::Diag => {
-            cargo_args.push("--profile".to_string());
-            cargo_args.push("diag".to_string());
-        }
-        BuildProfile::Tracy => {
-            cargo_args.push("--profile".to_string());
-            cargo_args.push("tracy".to_string());
-        }
-    }
-    cargo_args.push("-p".to_string());
-    cargo_args.push("larp".to_string());
-
-    let mut features: Vec<&str> = Vec::new();
-    if build.profile == BuildProfile::Diag || build.feature_diagnostics {
-        features.push("diagnostics");
-    }
-    if build.profile == BuildProfile::Tracy {
-        features.push("tracy");
-    }
-    if build.feature_aftermath {
-        features.push("aftermath");
-    }
-    if !features.is_empty() {
-        cargo_args.push("--features".to_string());
-        cargo_args.push(features.join(","));
-    }
-
-    let _ = tx.send(BuildEvent::Log(format!(
-        "> cargo {}",
-        cargo_args.join(" ")
-    )));
-    let _ = tx.send(BuildEvent::Progress {
-        fraction: 0.35,
-        detail: tr("Rust crate'leri ve HLSL replacement shader'lar derleniyor...").to_string(),
-    });
-
-    let mut cargo_cmd = build_cargo_command(&source_dir, build);
-    cargo_cmd.args(&cargo_args);
-    run_streaming_command(cargo_cmd, tx, cancel, 0.35, 0.53)?;
-
-    // 4. Locate compiled binary
-    let compiled_exe = source_dir
-        .join("target")
-        .join(build.profile.cargo_target_subdir())
-        .join("larp.exe");
-    if !compiled_exe.is_file() {
-        return Err(tf!("Derlenen larp.exe bulunamadı: {0}", compiled_exe.display()));
-    }
+    let compiled_exe = if edition.is_neo() {
+        build_neo(&source_dir, build, tx, cancel)?
+    } else {
+        build_rust(&source_dir, build, tx, cancel)?
+    };
 
     // 5. Archive previous active binary + deploy with FIXED filename!
     let _ = tx.send(BuildEvent::Phase(BuildPhase::Archiving));
@@ -606,6 +562,363 @@ fn build_cargo_command(source_dir: &Path, build: &BuildConfig) -> Command {
     cmd
 }
 
+fn build_rust(
+    source_dir: &Path,
+    build: &BuildConfig,
+    tx: &Sender<BuildEvent>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    if build.run_tests_before_build {
+        let _ = tx.send(BuildEvent::Phase(BuildPhase::Testing));
+        let _ = tx.send(BuildEvent::Progress {
+            fraction: 0.22,
+            detail: tr("cargo test --workspace çalışıyor...").to_string(),
+        });
+        let mut test_cmd = build_cargo_command(source_dir, build);
+        test_cmd.args(["test", "--workspace"]);
+        let _ = tx.send(BuildEvent::Log("> cargo test --workspace".to_string()));
+        run_streaming_command(test_cmd, tx, cancel, 0.22, 0.13)?;
+    }
+
+    let _ = tx.send(BuildEvent::Phase(BuildPhase::Compiling));
+    let mut cargo_args: Vec<String> = vec!["build".to_string()];
+    match build.profile {
+        BuildProfile::Release => cargo_args.push("--release".to_string()),
+        BuildProfile::Diag => {
+            cargo_args.push("--profile".to_string());
+            cargo_args.push("diag".to_string());
+        }
+        BuildProfile::Tracy => {
+            cargo_args.push("--profile".to_string());
+            cargo_args.push("tracy".to_string());
+        }
+    }
+    cargo_args.push("-p".to_string());
+    cargo_args.push("larp".to_string());
+
+    let mut features: Vec<&str> = Vec::new();
+    if build.profile == BuildProfile::Diag || build.feature_diagnostics {
+        features.push("diagnostics");
+    }
+    if build.profile == BuildProfile::Tracy {
+        features.push("tracy");
+    }
+    if build.feature_aftermath {
+        features.push("aftermath");
+    }
+    if !features.is_empty() {
+        cargo_args.push("--features".to_string());
+        cargo_args.push(features.join(","));
+    }
+
+    let _ = tx.send(BuildEvent::Log(format!("> cargo {}", cargo_args.join(" "))));
+    let _ = tx.send(BuildEvent::Progress {
+        fraction: 0.35,
+        detail: tr("Rust crate'leri ve HLSL replacement shader'lar derleniyor...").to_string(),
+    });
+    let mut cargo_cmd = build_cargo_command(source_dir, build);
+    cargo_cmd.args(&cargo_args);
+    run_streaming_command(cargo_cmd, tx, cancel, 0.35, 0.53)?;
+
+    let compiled_exe = source_dir
+        .join("target")
+        .join(build.profile.cargo_target_subdir())
+        .join("larp.exe");
+    if !compiled_exe.is_file() {
+        return Err(tf!("Derlenen larp.exe bulunamadı: {0}", compiled_exe.display()));
+    }
+    Ok(compiled_exe)
+}
+
+fn build_neo(
+    source_dir: &Path,
+    build: &BuildConfig,
+    tx: &Sender<BuildEvent>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    let (preset, tracy) = crate::edition::GameEdition::Neo.cmake_preset(build.profile);
+    let _ = tx.send(BuildEvent::Log(tr("LarpCity Neo (CMake). Klasik Larp klasörüne yazılmaz.").to_string()));
+    if tracy {
+        let _ = tx.send(BuildEvent::Log(tr("Neo'da Tracy profili yok; msvc-release kullanılacak.").to_string()));
+    }
+
+    let _ = tx.send(BuildEvent::Phase(BuildPhase::Fetching));
+    let _ = tx.send(BuildEvent::Progress {
+        fraction: 0.2,
+        detail: tr("Alt modüller alınıyor (third_party/larp)...").to_string(),
+    });
+    let _ = tx.send(BuildEvent::Log("> git submodule update --init --recursive".to_string()));
+    let mut sub = hidden_command("git");
+    sub.current_dir(source_dir).args(["submodule", "update", "--init", "--recursive"]);
+    run_streaming_command(sub, tx, cancel, 0.2, 0.08)?;
+    if !source_dir.join("third_party").join("larp").join("Cargo.toml").is_file() {
+        return Err(tr("Neo alt modülü third_party/larp gelmedi. Ağ bağlantısını kontrol edip yeniden derleyin.").to_string());
+    }
+
+    let _ = tx.send(BuildEvent::Phase(BuildPhase::Configuring));
+    let _ = tx.send(BuildEvent::Progress {
+        fraction: 0.3,
+        detail: tr("CMake yapılandırması").to_string(),
+    });
+    run_msvc(&format!("cmake --preset {preset}"), source_dir, tx, cancel, 0.3, 0.1)?;
+
+    let build_root = neo_build_root(source_dir);
+    if let Ok(rd) = std::fs::read_dir(&build_root) {
+        for entry in rd.flatten() {
+            let dir = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !dir.is_dir() || !name.starts_with("ffi-manifest") {
+                continue;
+            }
+            let manifest = dir.join("Cargo.toml");
+            if !manifest.is_file() {
+                continue;
+            }
+            let _ = tx.send(BuildEvent::Progress {
+                fraction: 0.42,
+                detail: tr("Rust GPU köprüsü için bağımlılıklar indiriliyor...").to_string(),
+            });
+            let _ = tx.send(BuildEvent::Log(format!("> cargo fetch --manifest-path {}", manifest.display())));
+            let mut fetch = build_cargo_command(source_dir, build);
+            fetch.args(["fetch", "--manifest-path", &manifest.to_string_lossy()]);
+            run_streaming_command(fetch, tx, cancel, 0.42, 0.08)?;
+        }
+    }
+
+    let _ = tx.send(BuildEvent::Phase(BuildPhase::Compiling));
+    let _ = tx.send(BuildEvent::Progress {
+        fraction: 0.52,
+        detail: tr("CMake derlemesi").to_string(),
+    });
+    run_msvc(&format!("cmake --build --preset {preset}"), source_dir, tx, cancel, 0.52, 0.28)?;
+
+    if build.run_tests_before_build {
+        let test_dir = build_root.join(preset);
+        let _ = tx.send(BuildEvent::Phase(BuildPhase::Testing));
+        let _ = tx.send(BuildEvent::Progress {
+            fraction: 0.82,
+            detail: tr("ctest çalışıyor...").to_string(),
+        });
+        run_msvc(
+            &format!("ctest --test-dir \"{}\" --output-on-failure", test_dir.display()),
+            source_dir,
+            tx,
+            cancel,
+            0.82,
+            0.06,
+        )?;
+    }
+
+    find_built_exe(&build_root.join(preset))
+        .or_else(|| find_built_exe(&build_root))
+        .ok_or_else(|| tf!("Derlenen larp.exe bulunamadı. CMake çıktı klasörü: {0}", build_root.display()))
+}
+
+fn neo_build_root(source: &Path) -> PathBuf {
+    source.parent().unwrap_or(source).join("larpcity-neo-build")
+}
+
+pub fn launcher_tools_dir() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("Larp-Launcher").join("tools")
+}
+
+fn version_line(program: &Path) -> Option<String> {
+    let s = run_capture(&program.to_string_lossy(), &["--version"], None)?;
+    Some(s.lines().next().unwrap_or(s.as_str()).trim().to_string())
+}
+
+fn vs_install_path() -> Option<PathBuf> {
+    let vswhere = PathBuf::from(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe");
+    if !vswhere.is_file() {
+        return None;
+    }
+    let out = run_capture(
+        &vswhere.to_string_lossy(),
+        &["-latest", "-products", "*", "-property", "installationPath"],
+        None,
+    )?;
+    let p = PathBuf::from(out.trim());
+    p.is_dir().then_some(p)
+}
+
+fn find_vcvars() -> Option<PathBuf> {
+    let root = vs_install_path()?;
+    let bat = root.join(r"VC\Auxiliary\Build\vcvars64.bat");
+    bat.is_file().then_some(bat)
+}
+
+pub fn find_cmake() -> Option<PathBuf> {
+    let mut extra = vec![launcher_tools_dir().join("cmake.exe")];
+    if let Some(vs) = vs_install_path() {
+        extra.push(vs.join(r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"));
+    }
+    extra.push(PathBuf::from(r"C:\Program Files\CMake\bin\cmake.exe"));
+    find_tool("cmake.exe", &extra)
+}
+
+pub fn find_ninja() -> Option<PathBuf> {
+    let mut extra = vec![launcher_tools_dir().join("ninja.exe")];
+    if let Some(vs) = vs_install_path() {
+        extra.push(vs.join(r"Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"));
+    }
+    find_tool("ninja.exe", &extra)
+}
+
+fn find_tool(name: &str, extra: &[PathBuf]) -> Option<PathBuf> {
+    for p in extra {
+        if p.is_file() {
+            return Some(p.clone());
+        }
+    }
+    let out = run_capture("where.exe", &[name], None)?;
+    let first = out.lines().next()?.trim();
+    let p = PathBuf::from(first);
+    p.is_file().then_some(p)
+}
+
+fn sdk_bind() -> Option<(String, String, String)> {
+    let kits = PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10");
+    let include = kits.join("Include");
+    let mut versions: Vec<String> = std::fs::read_dir(&include)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().join("ucrt").is_dir())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    versions.sort_by(|a, b| cmp_ver(a, b));
+    let ver = versions.pop()?;
+    let inc = ["ucrt", "um", "shared", "winrt", "cppwinrt"]
+        .iter()
+        .map(|s| kits.join("Include").join(&ver).join(s).to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(";");
+    let lib = ["ucrt", "um"]
+        .iter()
+        .map(|s| kits.join("Lib").join(&ver).join(s).join("x64").to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(";");
+    let bin = kits.join("bin").join(&ver).join("x64").to_string_lossy().to_string();
+    Some((inc, lib, bin))
+}
+
+fn cmp_ver(a: &str, b: &str) -> std::cmp::Ordering {
+    let pa = a.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    let pb = b.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    pa.cmp(pb)
+}
+
+/// One line of a `.cmd` file. `%` is escaped; the line is not passed through `cmd /c`
+/// as a Rust argument, because Rust turns inner quotes into `\"` and cmd.exe then
+/// tries to execute the path itself.
+fn batch_line(s: &str) -> String {
+    s.replace('%', "%%")
+}
+
+fn msvc_script_body(
+    vcvars: &Path,
+    path_prefix: &str,
+    sdk: Option<(String, String, String)>,
+    cwd: &Path,
+    inner: &str,
+) -> String {
+    let mut lines = vec![
+        "@echo off".to_string(),
+        format!("call \"{}\"", batch_line(&vcvars.display().to_string())),
+        "if errorlevel 1 exit /b 1".to_string(),
+    ];
+    if !path_prefix.is_empty() {
+        lines.push(format!("set \"PATH={};%PATH%\"", batch_line(path_prefix)));
+    }
+    if let Some((inc, lib, bin)) = sdk {
+        lines.push(format!("set \"INCLUDE=%INCLUDE%;{}\"", batch_line(&inc)));
+        lines.push(format!("set \"LIB=%LIB%;{}\"", batch_line(&lib)));
+        lines.push(format!("set \"PATH={};%PATH%\"", batch_line(&bin)));
+    }
+    lines.push(format!("cd /d \"{}\"", batch_line(&cwd.display().to_string())));
+    lines.push("if errorlevel 1 exit /b 1".to_string());
+    lines.push(batch_line(inner));
+    lines.join("\r\n") + "\r\n"
+}
+
+fn command_for_batch(script_path: &Path) -> Command {
+    let mut cmd = hidden_command("cmd");
+    // `/d` skips AutoRun. The script path is its own argument so cmd never sees
+    // Rust's `\"` escaping around `Program Files`.
+    cmd.arg("/d").arg("/c").arg(script_path);
+    cmd
+}
+
+fn run_msvc(
+    inner: &str,
+    cwd: &Path,
+    tx: &Sender<BuildEvent>,
+    cancel: &Arc<AtomicBool>,
+    frac: f32,
+    span: f32,
+) -> Result<(), String> {
+    let vcvars = find_vcvars().ok_or_else(|| {
+        tr("Visual Studio 2022 vcvars64.bat bulunamadı. Derleme araçlarından MSVC kurun.").to_string()
+    })?;
+    let prefix = [
+        find_cmake().and_then(|p| p.parent().map(|d| d.to_path_buf())),
+        find_ninja().and_then(|p| p.parent().map(|d| d.to_path_buf())),
+        Some(launcher_tools_dir()),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|p| p.to_string_lossy().to_string())
+    .collect::<Vec<_>>()
+    .join(";");
+    let body = msvc_script_body(&vcvars, &prefix, sdk_bind(), cwd, inner);
+    let dir = std::env::temp_dir().join("larp-launcher");
+    std::fs::create_dir_all(&dir).map_err(|e| tf!("MSVC komut dosyası yazılamadı: {0}", e))?;
+    let script_path = dir.join(format!(
+        "msvc-{}-{}.cmd",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::write(&script_path, &body).map_err(|e| tf!("MSVC komut dosyası yazılamadı: {0}", e))?;
+    let _ = tx.send(BuildEvent::Log(format!("> call {}", vcvars.display())));
+    let _ = tx.send(BuildEvent::Log(format!("> {inner}")));
+    let cmd = command_for_batch(&script_path);
+    let result = run_streaming_command(cmd, tx, cancel, frac, span);
+    let _ = std::fs::remove_file(&script_path);
+    result
+}
+
+/// Newest `larp.exe` under `root`, skipping CMake's own bookkeeping folders.
+pub fn find_built_exe(root: &Path) -> Option<PathBuf> {
+    fn walk(dir: &Path, depth: u32, out: &mut Vec<(std::time::SystemTime, PathBuf)>) {
+        if depth > 6 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.eq_ignore_ascii_case("CMakeFiles") || name == ".git" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, depth + 1, out);
+            } else if name.eq_ignore_ascii_case("larp.exe") {
+                let t = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                out.push((t, path));
+            }
+        }
+    }
+    if !root.is_dir() {
+        return None;
+    }
+    let mut found = Vec::new();
+    walk(root, 0, &mut found);
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().next().map(|(_, p)| p)
+}
+
 #[cfg(test)]
 mod origin_migration_tests {
     use super::*;
@@ -634,6 +947,52 @@ mod origin_migration_tests {
         run_capture("git", &["remote", "set-url", "origin", "https://github.com/me/larp.git"], Some(&dir));
         assert!(migrate_origin_remote(&dir).is_none());
         assert!(migrate_origin_remote(&dir.join("nope")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finds_the_newest_larp_exe_and_skips_cmakefiles() {
+        let root = std::env::temp_dir().join(format!("larp-neo-exe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let nested = root.join("apps").join("larp");
+        let book = root.join("CMakeFiles").join("larp.dir");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(&book).unwrap();
+        std::fs::write(book.join("larp.exe"), b"nope").unwrap();
+        std::fs::write(nested.join("larp.exe"), b"yes").unwrap();
+        let found = find_built_exe(&root).unwrap();
+        assert_eq!(std::fs::read(&found).unwrap(), b"yes");
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(find_built_exe(&root.join("missing")).is_none());
+    }
+
+    /// `cmd /c` plus Rust's argument quoting turns `call "C:\Program Files\..."` into a
+    /// command named `\"C:\Program Files\..."`. The script file keeps the quotes intact.
+    #[test]
+    fn msvc_script_calls_a_bat_whose_path_has_spaces() {
+        let dir = std::env::temp_dir().join(format!("larp vcvars {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let vcvars = dir.join("vcvars64.bat");
+        std::fs::write(&vcvars, "@echo off\r\necho VC_READY\r\nset FROM_VC=1\r\n").unwrap();
+        let marker = dir.join("marker.txt");
+        // The inner command writes the marker only if it actually runs after `call`.
+        let inner = format!("echo AFTER>\"{}\"", marker.display());
+        let prefix = r"C:\Program Files (x86)\Windows Kits\10\bin";
+        let body = msvc_script_body(&vcvars, prefix, None, &dir, &inner);
+        assert!(body.contains(&format!("call \"{}\"", vcvars.display())));
+        assert!(!body.contains("\\\""));
+        let script = dir.join("run.cmd");
+        std::fs::write(&script, &body).unwrap();
+        let out = command_for_batch(&script).output().expect("cmd");
+        let text = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "{text}");
+        assert!(text.contains("VC_READY"), "{text}");
+        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "AFTER");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1074,26 +1074,38 @@ fn load_png_rgba<T>(bytes: &[u8], finish: impl FnOnce(Vec<u8>, u32, u32) -> T) -
     finish(rgba, width, height)
 }
 
+fn flamingo_texture(ui: &Ui) -> egui::TextureHandle {
+    let key = egui::Id::new("flamingo_sidebar_mark");
+    if let Some(tex) = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key)) {
+        return tex;
+    }
+    let image = load_png_color_image(include_bytes!("../assets/icon/flamingo-mark-256.png"));
+    let tex = ui.ctx().load_texture(
+        "flamingo_sidebar_mark",
+        image,
+        egui::TextureOptions::LINEAR,
+    );
+    ui.ctx().data_mut(|d| d.insert_temp(key, tex.clone()));
+    tex
+}
+
 /// Cached flamingo mark (bird only, no rounded square) for the sidebar brand.
 pub fn flamingo_sidebar_logo(ui: &mut Ui, size: f32) {
-    let key = egui::Id::new("flamingo_sidebar_mark");
-    let tex = if let Some(tex) = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key)) {
-        tex
-    } else {
-        let image = load_png_color_image(include_bytes!("../assets/icon/flamingo-mark-256.png"));
-        let tex = ui.ctx().load_texture(
-            "flamingo_sidebar_mark",
-            image,
-            egui::TextureOptions::LINEAR,
-        );
-        ui.ctx().data_mut(|d| d.insert_temp(key, tex.clone()));
-        tex
-    };
+    let tex = flamingo_texture(ui);
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_flamingo(ui, rect, &tex);
+}
+
+/// Draw the flamingo into an existing rect. Does not allocate, so it cannot widen the parent.
+pub fn paint_flamingo(ui: &Ui, rect: Rect, tex: &egui::TextureHandle) {
     ui.painter().image(
         tex.id(),
         rect,
         Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
         Color32::WHITE,
     );
+}
+
+pub fn flamingo_handle(ui: &Ui) -> egui::TextureHandle {
+    flamingo_texture(ui)
 }

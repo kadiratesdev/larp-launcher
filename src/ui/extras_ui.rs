@@ -205,9 +205,13 @@ pub fn dashboard_banners(app: &mut LarpLauncherApp, ui: &mut Ui) {
     if !app.config.extras.update_alerts {
         return;
     }
+    let neo = app.config.edition.is_neo();
     // Offline / rate-limited: load_list falls back to the cached list.
-    let token = app.config.github_token.clone();
-    app.larp_versions.ensure_list(&app.config.paths, token);
+    // Neo must not pull larpcity/larp release zips into its own folder.
+    if !neo {
+        let token = app.config.github_token.clone();
+        app.larp_versions.ensure_list(&app.config.paths, token);
+    }
     if app.commit_compare.pending() {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
@@ -219,7 +223,11 @@ pub fn dashboard_banners(app: &mut LarpLauncherApp, ui: &mut Ui) {
     } else {
         None
     };
-    let rel_alert = crate::update_alerts::release_alert(&app.larp_versions.releases, &installed, &active, &app.config.extras.dismissed_release, relation);
+    let rel_alert = if neo {
+        None
+    } else {
+        crate::update_alerts::release_alert(&app.larp_versions.releases, &installed, &active, &app.config.extras.dismissed_release, relation)
+    };
     let commit_alert = app.remote_status.as_ref().and_then(|st| {
         crate::update_alerts::commit_alert(&st.latest_commits, app.commits_ahead(), &active, &app.config.extras.dismissed_commit)
     });

@@ -115,6 +115,28 @@ pub fn spawn_game(
             }
         };
 
+        if config.edition.is_neo() && config.paths.shader_replace_dir.trim() != "0" {
+            let dest = config.paths.resolved_shader_replace_dir();
+            let classic = config.larp_ws.paths.resolved_shader_replace_dir();
+            let sources = crate::edition::neo_shader_candidates(&config.paths.source_path(), &classic);
+            match crate::edition::seed_neo_shader_replace(&dest, &sources) {
+                Ok(Some(msg)) => {
+                    let _ = tx.send(GameEvent::LogLine(msg));
+                }
+                Ok(None) if !crate::edition::shader_replace_ready(&dest) => {
+                    let _ = tx.send(GameEvent::Error(tr(
+                        "LarpCity Neo derlenmiş shader-replace olmadan açılmaz. LarpNeo\\bin\\shader-replace boş, kopyalanacak hazır klasör de yok.",
+                    ).to_string()));
+                    return;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = tx.send(GameEvent::Error(e));
+                    return;
+                }
+            }
+        }
+
         let env_map = config.build_env_map(preload_only);
         let cli_args = config.build_cli_args(preload_only);
 

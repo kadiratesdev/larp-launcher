@@ -54,14 +54,18 @@ pub fn show_titlebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             );
             x += tw + 10.0;
 
-            let page = match app.active_tab {
-                NavTab::Dashboard => tr("Ana ekran"),
-                NavTab::Build => tr("Derleme"),
-                NavTab::Settings => tr("Parametreler"),
-                NavTab::Mods => tr("Modlar"),
-                NavTab::Tools => tr("Loglar ve araçlar"),
-                NavTab::Versions => tr("Sürümler"),
-                NavTab::LarpVersions => tr("Oyun sürümleri"),
+            let page = if app.mode.is_none() {
+                tr("Proje seçimi")
+            } else {
+                match app.active_tab {
+                    NavTab::Dashboard => tr("Ana ekran"),
+                    NavTab::Build => tr("Derleme"),
+                    NavTab::Settings => tr("Parametreler"),
+                    NavTab::Mods => tr("Modlar"),
+                    NavTab::Tools => tr("Loglar ve araçlar"),
+                    NavTab::Versions => tr("Sürümler"),
+                    NavTab::LarpVersions => tr("Oyun sürümleri"),
+                }
             };
             ui.painter().text(
                 Pos2::new(x, bar.center().y),
@@ -105,9 +109,26 @@ pub fn show_titlebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             );
             rx -= vw + 12.0;
 
+            if app.mode.is_some() {
+                rx = mode_switch(app, ui, bar, rx);
+            }
             rx = language_selector(app, ui, bar, rx);
             update_chip(app, ui, bar, rx);
         });
+}
+
+fn mode_switch(app: &mut LarpLauncherApp, ui: &mut Ui, bar: Rect, rx: f32) -> f32 {
+    let label = tr("Proje değiştir");
+    let w = 118.0;
+    let rect = Rect::from_min_size(Pos2::new(rx - w, bar.center().y - 12.0), Vec2::new(w, 24.0));
+    let resp = ui.interact(rect, egui::Id::new("larp_mode_switch"), Sense::click());
+    let bg = if resp.hovered() { pal::BG_RAISED } else { Color32::TRANSPARENT };
+    ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, body_font(11.5), pal::TEXT_PRIMARY);
+    if resp.clicked() {
+        app.leave_mode();
+    }
+    rect.left() - 8.0
 }
 
 /// Compact globe + code dropdown. Returns the new right edge for further items.

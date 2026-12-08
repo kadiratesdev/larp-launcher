@@ -98,6 +98,7 @@ larp'ın kendi mod yükleyicisi var: açılışta `<Larp>\mods\` içinde doğrud
 - **Mod ekle** seçilen `.dll`/`.asi` dosyalarını ya da bir mod zipini `mods\` içine kopyalar (zipteki tek üst klasör atlanır, güvensiz yollar alınmaz). Türkçe yama zipi Türkçe yama kurulumuna yönlendirilir.
 - **Türkçe yama**: yeni kurulumlar `mods\winmm.dll` + `mods\siriusceviri.com.bin` olur (yama `.bin` dosyasını kendi DLL'inin yanında arar ve `tr_yama.log`u oraya yazar). `bin\` içindeki mevcut kurulum olduğu yerde çalışmaya devam eder; **bin\ içindeki yamayı mods\ içine taşı** ayrı ve onaylı bir işlemdir: dosyaları önce kopyalayıp doğrular, sonra asılları `bin\patch-backup\<tarih>-mods\` içine taşır.
 - **MFG Unlocker**: yeni kurulumlar `mods\mfg\winmm.dll` olur. D3D12 cihazından önce yüklenmesi gerekir ve kendisi de bir `winmm.dll` olduğu için `mods\` içinde durmaz; MFG Unlocker açıkken launcher onu larp'a `LARP_MFG_UNLOCKER_DLL` ile verir. Mevcut `bin\mfg\winmm.dll` yerinde güncellenir, larp onu kendisi bulmaya devam eder.
+- **Kerosene**: Modlar sayfası, resmî [Kerosene](https://github.com/ACDevkit/Kerosene) larp paketini (`Kerosene-*-larp.zip`) SHA-256 doğrulamasından sonra kurar. `mods\ViceHook.dll`, `mods\Kerosene.asi`, `mods\Kerosene\` veri klasörü ve `bin\xinput1_4.dll` yükleyicisi yerleştirilir. Oyun içi menü F5 ile açılır. Kaldır, modülleri `mods\disabled\` içine taşır; `mods\Kerosene\` ayarları durur. Önceden var olan bir `bin\xinput1_4.dll` kenara alınır ve kaldırmada geri konur.
 
 ## Kurulum
 

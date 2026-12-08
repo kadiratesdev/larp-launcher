@@ -115,6 +115,7 @@ pub enum ModKind {
     MfgUnlocker,
     ViceHook,
     WorldSmith,
+    Kerosene,
     OptiScaler,
     Other,
 }
@@ -126,6 +127,7 @@ impl ModKind {
             ModKind::MfgUnlocker => "MFG Unlocker",
             ModKind::ViceHook => tr("ViceHook (.asi yükleyici)"),
             ModKind::WorldSmith => "World Smith Trainer",
+            ModKind::Kerosene => "Kerosene",
             ModKind::OptiScaler => "OptiScaler",
             ModKind::Other => tr("DLL/ASI modu"),
         }
@@ -145,6 +147,7 @@ pub fn classify(name: &str, size: u64, path: Option<&Path>) -> ModKind {
         "mfgunlocker.dll" => ModKind::MfgUnlocker,
         "vicehook.dll" => ModKind::ViceHook,
         "worldsmith.dll" => ModKind::WorldSmith,
+        "kerosene.asi" => ModKind::Kerosene,
         "optiscaler.dll" | "optiscaler.asi" => ModKind::OptiScaler,
         _ => ModKind::Other,
     }
@@ -687,6 +690,7 @@ mod tests {
         assert_eq!(classify("winmm.dll", 15_782_400, None), ModKind::MfgUnlocker);
         assert_eq!(classify("ViceHook.dll", 1, None), ModKind::ViceHook);
         assert_eq!(classify("worldsmith.dll", 1, None), ModKind::WorldSmith);
+        assert_eq!(classify("Kerosene.asi", 1, None), ModKind::Kerosene);
         assert_eq!(classify("foo.asi", 1, None), ModKind::Other);
     }
 

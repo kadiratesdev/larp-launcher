@@ -41,6 +41,12 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
             );
 
             ui.add_space(12.0);
+            ui.label(
+                egui::RichText::new(tf!("Bu oturum {0}. Diğer projenin klasörü ve ayarları kapalı.", app.config.edition.label()))
+                    .font(body_font(12.0))
+                    .color(pal::TEXT_MUTED),
+            );
+            ui.add_space(8.0);
 
             crate::ui::larp_versions_view::dashboard_line(app, ui);
             crate::ui::extras_ui::dashboard_banners(app, ui);

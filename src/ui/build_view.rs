@@ -33,12 +33,15 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     }
                 });
             });
+            let intro = if app.config.edition.is_neo() {
+                tr("LarpCity Neo kaynağını CMake ile derler. Klasik Larp klasörüne dokunulmaz.")
+            } else {
+                tr("Release beklemeden larpcity/larp reposunun en son commitini derleyin. Sabit exe adı korunur, eski sürüm sol menüde arşivlenir.")
+            };
             ui.label(
-                egui::RichText::new(
-                    tr("Release beklemeden larpcity/larp reposunun en son commitini derleyin. Sabit exe adı korunur, eski sürüm sol menüde arşivlenir."),
-                )
-                .font(body_font(12.0))
-                .color(pal::TEXT_SECONDARY),
+                egui::RichText::new(intro)
+                    .font(body_font(12.0))
+                    .color(pal::TEXT_SECONDARY),
             );
             ui.add_space(10.0);
 
@@ -141,8 +144,17 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
                         ui.label(tr("Derleme Profili:"));
                         ui.horizontal(|ui| {
+                            let profile_text = if app.config.edition.is_neo() {
+                                match app.config.build.profile {
+                                    BuildProfile::Release => tr("Release (CMake msvc-release)"),
+                                    BuildProfile::Diag => tr("Debug (CMake msvc-debug)"),
+                                    BuildProfile::Tracy => tr("Release — Neo'da Tracy yok, msvc-release kullanılır"),
+                                }
+                            } else {
+                                app.config.build.profile.label()
+                            };
                             egui::ComboBox::from_id_salt("build_profile_combo")
-                                .selected_text(app.config.build.profile.label())
+                                .selected_text(profile_text)
                                 .width(280.0)
                                 .show_ui(ui, |ui| {
                                     for p in [
@@ -162,20 +174,22 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                                         }
                                     }
                                 });
-                            if ui
-                                .checkbox(
-                                    &mut app.config.build.feature_diagnostics,
-                                    "diagnostics",
-                                )
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            if ui
-                                .checkbox(&mut app.config.build.feature_aftermath, "aftermath")
-                                .changed()
-                            {
-                                changed = true;
+                            if !app.config.edition.is_neo() {
+                                if ui
+                                    .checkbox(
+                                        &mut app.config.build.feature_diagnostics,
+                                        "diagnostics",
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                if ui
+                                    .checkbox(&mut app.config.build.feature_aftermath, "aftermath")
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
                             }
                         });
                         ui.end_row();
@@ -316,7 +330,11 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     if ui
                         .checkbox(
                             &mut app.config.build.run_tests_before_build,
-                            tr("Derlemeden önce cargo test --workspace çalıştır"),
+                            if app.config.edition.is_neo() {
+                                tr("Derlemeden sonra ctest çalıştır")
+                            } else {
+                                tr("Derlemeden önce cargo test --workspace çalıştır")
+                            },
                         )
                         .changed()
                     {
@@ -512,7 +530,7 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
     let checked = app.toolchain_checked && app.tools.extra.is_some();
     let extra = app.tools.extra.clone().unwrap_or_default();
     let running = app.tools.running;
-    let rows: Vec<(ToolId, bool, String)> = ToolId::ALL
+    let rows: Vec<(ToolId, bool, String)> = ToolId::for_edition(app.config.edition)
         .iter()
         .map(|&id| {
             let (ok, detail) = tool_status(id, &app.toolchain, &extra);
@@ -649,7 +667,7 @@ fn show_tools_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
             .clicked()
             {
                 start = Some(if force_all {
-                    (ToolId::ALL.to_vec(), true)
+                    (ToolId::for_edition(app.config.edition).to_vec(), true)
                 } else {
                     (missing.clone(), false)
                 });

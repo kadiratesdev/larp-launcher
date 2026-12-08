@@ -66,6 +66,8 @@ pub struct ToastMessage {
 
 pub struct LarpLauncherApp {
     pub config: LauncherConfig,
+    /// `None` until the startup project screen is answered. The two projects never share this.
+    pub mode: Option<crate::edition::GameEdition>,
     pub active_tab: NavTab,
     pub settings_subtab: SettingsSubTab,
     pub tools_subtab: ToolsSubTab,
@@ -104,6 +106,7 @@ pub struct LarpLauncherApp {
     pub deps: crate::deps::DepsUi,
     pub mods: crate::mods::ModsUi,
     pub trainer: crate::trainer::TrainerUi,
+    pub kerosene: crate::kerosene::KeroseneUi,
     pub optiscaler: crate::optiscaler::OptiUi,
     pub larp_versions: crate::ui::larp_versions_view::LarpVersionsUi,
     pub extras: crate::ui::extras_ui::ExtrasState,
@@ -191,6 +194,7 @@ impl LarpLauncherApp {
 
         let mut app = Self {
             config,
+            mode: None,
             // Optional start tab for headless captures (LARP_START_TAB=build|settings|tools)
             active_tab: match std::env::var("LARP_START_TAB").unwrap_or_default().as_str() {
                 "build" => NavTab::Build,
@@ -247,6 +251,7 @@ impl LarpLauncherApp {
             deps: crate::deps::DepsUi::new(),
             mods: crate::mods::ModsUi::default(),
             trainer: crate::trainer::TrainerUi::default(),
+            kerosene: crate::kerosene::KeroseneUi::default(),
             optiscaler: crate::optiscaler::OptiUi::default(),
             larp_versions: crate::ui::larp_versions_view::LarpVersionsUi::default(),
             extras: Default::default(),
@@ -306,28 +311,82 @@ impl LarpLauncherApp {
             }
         }
         updater::cleanup_old();
-        // v1.11.0: the larp repo moved to larpcity/larp; repoint the source copy's origin
-        // (set-url only: no re-clone, checkout and local state untouched).
+        if app.config.auto_update && !app.offline {
+            app.start_update_check(false);
+        }
+        if let Some(ed) = crate::edition::startup_edition() {
+            app.enter_mode(ed, false);
+        }
+        app
+    }
+
+    /// Open one project. `reset_ui` returns to the home screen (a manual switch).
+    pub fn enter_mode(&mut self, edition: crate::edition::GameEdition, reset_ui: bool) {
+        if self.mode.is_some()
+            && (self.is_building() || self.is_game_running() || self.deps.running || self.tools.running)
         {
-            let src = app.config.paths.source_path();
+            self.push_toast(tr("Oyun, derleme veya kurulum sürerken proje değiştirilemez."), true);
+            return;
+        }
+        self.config.activate(edition);
+        {
+            let detected = crate::config::detect_game_exe_name(
+                &self.config.paths.bin_dir(),
+                &self.config.paths.active_exe_name,
+            );
+            if detected != self.config.paths.active_exe_name.trim() {
+                self.config.paths.active_exe_name = detected;
+            }
+        }
+        let _ = self.config.save();
+        self.mode = Some(edition);
+        if reset_ui {
+            self.active_tab = NavTab::Dashboard;
+            self.build_logs.clear();
+            self.game_logs.clear();
+            self.utility_output.clear();
+        }
+        self.branches.clear();
+        self.branches_requested = false;
+        self.branches_rx = None;
+        self.remote_status = None;
+        self.remote_error = None;
+        self.github_rx = None;
+        self.checking_github = false;
+        self.mods.report = None;
+        self.mods.dirty = true;
+        self.larp_versions.reset_remote();
+        self.conflict_at = None;
+        self.refresh_archive_state();
+        self.refresh_toolchain();
+        self.refresh_disk_stats();
+        if edition.is_larp() {
+            let src = self.config.paths.source_path();
             thread::spawn(move || {
                 if let Some((old, new)) = crate::builder::migrate_origin_remote(&src) {
                     eprintln!("origin remote: {old} -> {new}");
                 }
             });
         }
+        if self.config.build.auto_check_updates {
+            let max_age = self.config.build.auto_check_interval_mins.max(5) as i64 * 60;
+            self.spawn_github_check(max_age);
+        }
+        if reset_ui {
+            self.push_toast(tf!("Aktif proje: {0}", edition.label()), false);
+        }
+    }
 
-        app.refresh_toolchain();
-        app.refresh_disk_stats();
-        if app.config.build.auto_check_updates {
-            // Startup: serve the persisted result when it is younger than the interval.
-            let max_age = app.config.build.auto_check_interval_mins.max(5) as i64 * 60;
-            app.spawn_github_check(max_age);
+    pub fn leave_mode(&mut self) {
+        if self.mode.is_none() {
+            return;
         }
-        if app.config.auto_update && !app.offline {
-            app.start_update_check(false);
+        if self.is_building() || self.is_game_running() || self.deps.running || self.tools.running {
+            self.push_toast(tr("Oyun, derleme veya kurulum sürerken proje değiştirilemez."), true);
+            return;
         }
-        app
+        let _ = self.config.save();
+        self.mode = None;
     }
 
     pub fn push_toast(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -663,6 +722,7 @@ impl LarpLauncherApp {
         spawn_build_pipeline(
             self.config.paths.clone(),
             self.config.build.clone(),
+            self.config.edition,
             tx,
             cancel,
         );
@@ -764,6 +824,10 @@ impl LarpLauncherApp {
     }
 
     pub fn run_utility_command(&mut self, args: &[&str]) {
+        if self.config.edition.is_neo() {
+            self.push_toast(tr("Neo, nv-profile / zip-logs / config komutlarını henüz içermiyor."), true);
+            return;
+        }
         let exe = self.config.paths.active_exe_path();
         let dir = self.config.paths.larp_path();
         let env = self.config.build_env_map(false);
@@ -784,6 +848,10 @@ impl LarpLauncherApp {
     }
 
     pub fn run_nv_profile_admin(&mut self, mb: u32) {
+        if self.config.edition.is_neo() {
+            self.push_toast(tr("Neo, nv-profile / zip-logs / config komutlarını henüz içermiyor."), true);
+            return;
+        }
         let exe = self.config.paths.active_exe_path();
         match apply_nv_profile_elevated(&exe, mb) {
             Ok(()) => {
@@ -938,6 +1006,10 @@ impl LarpLauncherApp {
             self.patch.scanned_dir.clear();
         }
         if let Some((msg, is_err)) = self.trainer.poll(&self.config.paths) {
+            self.push_toast(msg, is_err);
+            self.mods.dirty = true;
+        }
+        if let Some((msg, is_err)) = self.kerosene.poll(&self.config.paths) {
             self.push_toast(msg, is_err);
             self.mods.dirty = true;
         }
@@ -1254,6 +1326,19 @@ impl LarpLauncherApp {
                     });
             });
     }
+
+    fn paint_window_border(&self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            return;
+        }
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("window_border")))
+            .rect_stroke(
+                ctx.screen_rect(),
+                CornerRadius::ZERO,
+                Stroke::new(1.0, pal::BORDER_ACTIVE),
+                egui::StrokeKind::Inside,
+            );
+    }
 }
 
 impl eframe::App for LarpLauncherApp {
@@ -1269,6 +1354,13 @@ impl eframe::App for LarpLauncherApp {
 
         // Custom title bar spans the full window width
         titlebar::show_titlebar(self, ctx);
+
+        if self.mode.is_none() {
+            crate::ui::picker::show_picker(self, ctx);
+            self.show_toast_overlay(ctx);
+            self.paint_window_border(ctx);
+            return;
+        }
 
         // Left Sidebar (Navigation + Sürüm Arşivi)
         sidebar::show_sidebar(self, ctx);
@@ -1309,16 +1401,7 @@ impl eframe::App for LarpLauncherApp {
         // Floating toast notifications
         self.show_toast_overlay(ctx);
 
-        // 1px window border (frameless window), not when maximized
-        if !ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
-        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("window_border")))
-            .rect_stroke(
-                ctx.screen_rect(),
-                CornerRadius::ZERO,
-                Stroke::new(1.0, pal::BORDER_ACTIVE),
-                egui::StrokeKind::Inside,
-            );
-        }
+        self.paint_window_border(ctx);
 
         // Optional automated OpenGL framebuffer capture when LARP_CAPTURE_BMP is set
         if let Some(ref out_path) = self.capture_bmp_path.clone() {

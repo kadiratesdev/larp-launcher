@@ -171,7 +171,7 @@ pub fn streamline_required(config: &LauncherConfig) -> bool {
         return true;
     }
     // Upstream Larp picks Streamline automatically when MFG Unlocker is enabled and backend is unset/auto.
-    config.launch.mfg_unlocker && !backend.eq_ignore_ascii_case("ngx")
+    !config.edition.is_neo() && config.launch.mfg_unlocker && !backend.eq_ignore_ascii_case("ngx")
 }
 
 pub fn check_dep(dep: RuntimeDep, config: &LauncherConfig) -> DepCheck {
@@ -207,7 +207,7 @@ pub fn check_dep(dep: RuntimeDep, config: &LauncherConfig) -> DepCheck {
             DepCheck {
                 dep,
                 installed: found.is_some(),
-                required_by_config: config.launch.mfg_unlocker,
+                required_by_config: config.launch.mfg_unlocker && !config.edition.is_neo(),
                 missing_files: missing,
                 target_dir,
             }
@@ -243,7 +243,9 @@ pub fn check_dep(dep: RuntimeDep, config: &LauncherConfig) -> DepCheck {
             }
             let up = config.launch.upscaler.trim();
             let fg = config.launch.frame_generator.trim();
-            let required = up.eq_ignore_ascii_case("dlss") || fg.eq_ignore_ascii_case("dlss");
+            let required = config.edition.is_neo()
+                || up.eq_ignore_ascii_case("dlss")
+                || fg.eq_ignore_ascii_case("dlss");
             DepCheck {
                 dep,
                 installed: missing.is_empty(),
@@ -262,7 +264,8 @@ pub fn check_dep(dep: RuntimeDep, config: &LauncherConfig) -> DepCheck {
             }
             let up = config.launch.upscaler.trim();
             let fg = config.launch.frame_generator.trim();
-            let required = up.eq_ignore_ascii_case("fsr") || fg.eq_ignore_ascii_case("fsr");
+            let required = !config.edition.is_neo()
+                && (up.eq_ignore_ascii_case("fsr") || fg.eq_ignore_ascii_case("fsr"));
             DepCheck {
                 dep,
                 installed: missing.is_empty(),

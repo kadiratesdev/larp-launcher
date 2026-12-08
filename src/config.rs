@@ -553,6 +553,12 @@ pub struct LauncherConfig {
     pub auto_update: bool,
     /// v1.11.0: update alerts, save backups, Discord, mod profiles.
     pub extras: ExtrasConfig,
+    /// Project whose fields are currently in `paths` / `build` / `launch`.
+    pub edition: crate::edition::GameEdition,
+    /// Full independent copy of the LarpCity (Rust) project.
+    pub larp_ws: crate::edition::Workspace,
+    /// Full independent copy of LarpCity Neo. Never shares a folder with `larp_ws`.
+    pub neo_ws: crate::edition::Workspace,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -643,17 +649,35 @@ impl Default for LauncherConfig {
             },
         ];
 
+        let build = BuildConfig::default();
+        let extras = ExtrasConfig::default();
+        let active_profile_name = "CNF-Larp MFG (Series S + TR)".to_string();
+        let mut larp_ws = crate::edition::Workspace {
+            paths: paths.clone(),
+            build: build.clone(),
+            launch: launch.clone(),
+            active_profile_name: active_profile_name.clone(),
+            profiles: profiles.clone(),
+            extras: extras.clone(),
+        };
+        let mut neo_ws = crate::edition::Workspace::neo(&paths.game_dir);
+        crate::edition::separate_paths(&larp_ws.paths, &mut neo_ws.paths);
+        larp_ws.paths = paths.clone();
+
         Self {
             paths,
-            build: BuildConfig::default(),
+            build,
             launch,
-            active_profile_name: "CNF-Larp MFG (Series S + TR)".to_string(),
+            active_profile_name,
             profiles,
             language: None,
             window: WindowState::default(),
             github_token: String::new(),
             auto_update: true,
-            extras: ExtrasConfig::default(),
+            extras,
+            edition: crate::edition::GameEdition::Larp,
+            larp_ws,
+            neo_ws,
         }
     }
 }
@@ -661,6 +685,34 @@ impl Default for LauncherConfig {
 /// Env var the launcher never passes to larp: the game's own F10 / settings.ini frame generation
 /// value is used instead.
 pub const NEVER_PASSED_ENV: &str = "LARP_FRAME_GENERATION";
+
+/// Load either the two-workspace file or an older single-project config.
+/// The bool is true when the file should be rewritten (migration).
+pub fn parse_config_str(raw: &str) -> Result<(LauncherConfig, bool), String> {
+    let v: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let has_stores = v.get("larp_ws").and_then(|x| x.as_object()).is_some()
+        || v.get("neo_ws").and_then(|x| x.as_object()).is_some();
+    let mut cfg: LauncherConfig = serde_json::from_value(v).map_err(|e| e.to_string())?;
+    let mut needs_save = !has_stores;
+    if !has_stores {
+        cfg.edition = crate::edition::GameEdition::Larp;
+        cfg.larp_ws = crate::edition::Workspace::from_live(&cfg);
+        cfg.neo_ws = crate::edition::Workspace::neo(&cfg.paths.game_dir);
+    }
+    needs_save |= cfg.migrate();
+    cfg.separate_stores();
+    if has_stores {
+        let ws = match cfg.edition {
+            crate::edition::GameEdition::Larp => cfg.larp_ws.clone(),
+            crate::edition::GameEdition::Neo => cfg.neo_ws.clone(),
+        };
+        ws.write_live(&mut cfg);
+        cfg.separate_stores();
+    } else {
+        cfg.larp_ws = crate::edition::Workspace::from_live(&cfg);
+    }
+    Ok((cfg, needs_save))
+}
 
 impl LauncherConfig {
     /// Drop values that older versions saved for options the launcher no longer controls
@@ -683,7 +735,44 @@ impl LauncherConfig {
             self.build.repo_slug = new;
             changed = true;
         }
+        if let Some(new) = migrated_repo_ref(&self.larp_ws.build.repo_url) {
+            self.larp_ws.build.repo_url = new;
+            changed = true;
+        }
+        if let Some(new) = migrated_repo_ref(&self.larp_ws.build.repo_slug) {
+            self.larp_ws.build.repo_slug = new;
+            changed = true;
+        }
         changed
+    }
+
+    /// Copy the live project fields into that project's stored workspace.
+    pub fn commit_active(&mut self) {
+        let ws = crate::edition::Workspace::from_live(self);
+        match self.edition {
+            crate::edition::GameEdition::Larp => self.larp_ws = ws,
+            crate::edition::GameEdition::Neo => self.neo_ws = ws,
+        }
+    }
+
+    /// Switch the live fields to `next`, keeping the other project untouched.
+    pub fn activate(&mut self, next: crate::edition::GameEdition) {
+        self.commit_active();
+        self.edition = next;
+        let ws = match next {
+            crate::edition::GameEdition::Larp => self.larp_ws.clone(),
+            crate::edition::GameEdition::Neo => self.neo_ws.clone(),
+        };
+        ws.write_live(self);
+        self.separate_stores();
+    }
+
+    fn separate_stores(&mut self) {
+        crate::edition::separate_paths(&self.larp_ws.paths, &mut self.neo_ws.paths);
+        if self.edition == crate::edition::GameEdition::Neo {
+            self.paths.larp_dir = self.neo_ws.paths.larp_dir.clone();
+            self.paths.source_dir = self.neo_ws.paths.source_dir.clone();
+        }
     }
 
     pub fn config_file_path() -> PathBuf {
@@ -699,24 +788,31 @@ impl LauncherConfig {
         let path = Self::config_file_path();
         if path.is_file() {
             if let Ok(raw) = fs::read_to_string(&path) {
-                if let Ok(mut cfg) = serde_json::from_str::<LauncherConfig>(&raw) {
+                if let Ok((mut cfg, mut needs_save)) = parse_config_str(&raw) {
                     // The old default of 15 minutes was what exhausted the API limit.
                     if cfg.build.auto_check_interval_mins <= 15 {
                         cfg.build.auto_check_interval_mins = 30;
+                        if cfg.edition == crate::edition::GameEdition::Larp {
+                            cfg.larp_ws.build.auto_check_interval_mins = 30;
+                        } else {
+                            cfg.neo_ws.build.auto_check_interval_mins = 30;
+                        }
+                        needs_save = true;
                     }
-                    if cfg.migrate() {
+                    if needs_save {
                         let _ = cfg.save();
                     }
                     return cfg;
                 }
             }
         }
-        let cfg = Self::default();
+        let mut cfg = Self::default();
         let _ = cfg.save();
         cfg
     }
 
-    pub fn save(&self) -> Result<(), String> {
+    pub fn save(&mut self) -> Result<(), String> {
+        self.commit_active();
         let path = Self::config_file_path();
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| tf!("Ayar klasörü oluşturulamadı: {0}", e))?;
@@ -749,6 +845,9 @@ impl LauncherConfig {
         if !lang.is_empty() && !lang.eq_ignore_ascii_case("auto") {
             args.push("--lang".to_string());
             args.push(lang.to_string());
+        }
+        if self.edition.is_neo() {
+            crate::edition::sanitize_neo_args(&mut args);
         }
 
         let mut trailing: Vec<String> = Vec::new();
@@ -800,6 +899,14 @@ impl LauncherConfig {
                 "LARP_SHADER_REPLACE".to_string(),
                 p.shader_replace_dir.trim().to_string(),
             );
+        } else if self.edition.is_neo() {
+            let dir = p.resolved_shader_replace_dir();
+            if crate::edition::shader_replace_ready(&dir) {
+                env.insert(
+                    "LARP_SHADER_REPLACE".to_string(),
+                    dir.to_string_lossy().to_string(),
+                );
+            }
         }
         if !p.controls_ini.trim().is_empty() {
             env.insert(
@@ -1089,6 +1196,9 @@ impl LauncherConfig {
         }
         // ...except the frame generation pin, which the launcher never passes (see above).
         env.retain(|k, _| !k.eq_ignore_ascii_case(NEVER_PASSED_ENV));
+        if self.edition.is_neo() {
+            crate::edition::sanitize_neo_env(&mut env);
+        }
 
         env
     }
@@ -1381,6 +1491,33 @@ mod tests {
     }
 
     #[test]
+    fn old_config_grows_a_separate_neo_workspace() {
+        let raw = r#"{
+            "paths": {"larp_dir": "C:\\Classic", "source_dir": "C:\\src-larp", "game_dir": "D:\\Game", "active_exe_name": "larp-tr.exe"},
+            "build": {"branch": "amd-test", "repo_slug": "larpcity/larp", "repo_url": "https://github.com/larpcity/larp.git"}
+        }"#;
+        let (mut cfg, needs_save) = parse_config_str(raw).unwrap();
+        assert!(needs_save);
+        assert_eq!(cfg.edition, crate::edition::GameEdition::Larp);
+        assert_eq!(cfg.paths.larp_dir, r"C:\Classic");
+        assert_eq!(cfg.build.branch, "amd-test");
+        assert_eq!(cfg.larp_ws.paths.active_exe_name, "larp-tr.exe");
+        assert!(!crate::edition::same_dir(&cfg.neo_ws.paths.larp_dir, r"C:\Classic"));
+        assert!(!crate::edition::same_dir(&cfg.neo_ws.paths.source_dir, r"C:\src-larp"));
+        assert_eq!(cfg.neo_ws.build.repo_slug, crate::edition::NEO_REPO_SLUG);
+        assert_eq!(cfg.neo_ws.paths.game_dir, r"D:\Game");
+        cfg.activate(crate::edition::GameEdition::Neo);
+        assert_eq!(cfg.build.repo_slug, crate::edition::NEO_REPO_SLUG);
+        assert!(!crate::edition::same_dir(&cfg.paths.larp_dir, r"C:\Classic"));
+        assert!(!cfg.launch.mfg_unlocker);
+        cfg.activate(crate::edition::GameEdition::Larp);
+        assert_eq!(cfg.paths.larp_dir, r"C:\Classic");
+        assert_eq!(cfg.build.branch, "amd-test");
+        assert_eq!(cfg.paths.active_exe_name, "larp-tr.exe");
+        assert!(cfg.launch.mfg_unlocker);
+    }
+
+    #[test]
     fn default_env_contains_mfg_and_audio_switches() {
         let cfg = LauncherConfig {
             paths: PathConfig {
@@ -1398,6 +1535,9 @@ mod tests {
             github_token: String::new(),
             auto_update: true,
             extras: ExtrasConfig::default(),
+            edition: crate::edition::GameEdition::Larp,
+            larp_ws: crate::edition::Workspace::default(),
+            neo_ws: crate::edition::Workspace::default(),
         };
         let env = cfg.build_env_map(false);
         assert_eq!(env.get("LARP_HOST_NAME").map(String::as_str), Some("victory.exe"));
