@@ -107,6 +107,7 @@ pub struct LarpLauncherApp {
     pub optiscaler: crate::optiscaler::OptiUi,
     pub larp_versions: crate::ui::larp_versions_view::LarpVersionsUi,
     pub extras: crate::ui::extras_ui::ExtrasState,
+    pub commit_compare: crate::commit_compare::CompareState,
     /// Conflict check (clashing options), refreshed every few seconds.
     pub conflict_facts: crate::conflicts::Facts,
     pub conflict_hits: Vec<crate::conflicts::Hit>,
@@ -249,6 +250,7 @@ impl LarpLauncherApp {
             optiscaler: crate::optiscaler::OptiUi::default(),
             larp_versions: crate::ui::larp_versions_view::LarpVersionsUi::default(),
             extras: Default::default(),
+            commit_compare: Default::default(),
             conflict_facts: crate::conflicts::Facts::default(),
             conflict_hits: Vec::new(),
             conflict_at: None,

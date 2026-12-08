@@ -522,7 +522,7 @@ fn execute_pipeline(
         let src_shaders = source_dir.join("target").join("shader-replace");
         let shaders = (build.sync_shader_replace && paths.shader_replace_dir.trim() != "0" && src_shaders.is_dir())
             .then_some(src_shaders.as_path());
-        let (c, s) = crate::larp_versions::store_source_build(paths, &compiled_exe, shaders)?;
+        let (c, s) = crate::larp_versions::store_source_build(paths, &compiled_exe, shaders, &commit_sha)?;
         let _ = tx.send(BuildEvent::Log(format!(
             "[VERSIONS] {}",
             tf!("Aktif sürüm {0} olduğu için derleme oyuna kurulmadı; kaynak derlemesi olarak saklandı ({1}). Shader: {2} yeni / {3} güncel.", tag, crate::larp_versions::source_dir(paths).display(), c, s)
@@ -542,6 +542,9 @@ fn execute_pipeline(
         active_exe.display(),
         tf!("arşiv: {0}", archived_entry.archive_filename)
     )));
+
+    // v1.11.1: remember the commit of the source build now in bin\ (update-alert comparison).
+    crate::larp_versions::record_deployed_source(paths, &archived_entry.sha256, &commit_sha);
 
     // 6. Optional replacement shader sync
     let mut shaders_copied = 0usize;

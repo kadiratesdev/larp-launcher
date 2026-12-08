@@ -23,6 +23,7 @@ mod mod_profiles;
 mod discord;
 mod update_alerts;
 mod shader_cache;
+mod commit_compare;
 mod updater;
 mod ui;
 

@@ -182,6 +182,9 @@ pub struct SourceMeta {
     /// Where it came from: "bin" (kept when switching away) or "build" (built while a release was active).
     #[serde(default)]
     pub origin: String,
+    /// v1.11.1: commit this source build was built from (empty when unknown).
+    #[serde(default)]
+    pub commit: String,
 }
 
 pub fn source_meta(p: &PathConfig) -> Option<SourceMeta> {
@@ -656,7 +659,17 @@ pub fn activate(p: &PathConfig, target: &Target) -> Result<Vec<String>, String> 
     archive::ensure_active_is_archived(&archive_dir, &exe_path, &mut manifest)?;
     // ... and when bin\ holds the source build (not a stored release), keep it as the source slot.
     if now == Active::Source {
+        // v1.11.1: carry the source build's commit into the source slot.
+        let known = {
+            let (sha, _) = sha256_file(&exe_path).unwrap_or_default();
+            let m = archive::load_manifest(&archive_dir);
+            deployed_source_commit(p, Some(&sha)).or_else(|| crate::commit_compare::source_build_commit(Some(&sha), &m))
+        };
         stash_bin_as_source(p, &mut log)?;
+        if let (Some(c), Some(mut m)) = (known, source_meta(p)) {
+            m.commit = c;
+            write_source_meta(p, &m);
+        }
     }
 
     // 2. Shaders first (staged), then the exe (atomic, same name). Roll back shaders on failure.
@@ -678,6 +691,11 @@ pub fn activate(p: &PathConfig, target: &Target) -> Result<Vec<String>, String> 
         let _ = fs::remove_dir_all(old);
     }
     record_state(p, target)?;
+    if matches!(target, Target::Source) {
+        if let Some(m) = source_meta(p) {
+            record_deployed_source(p, &m.exe_sha256, &m.commit);
+        }
+    }
     log.push(tf!("{0} etkinleştirildi: {1}", label, exe_path.display()));
     Ok(log)
 }
@@ -700,9 +718,37 @@ fn record_state(p: &PathConfig, target: &Target) -> Result<(), String> {
     )
 }
 
+/// v1.11.1: remember which commit the exe now in bin\ (a source build) was built from, so the
+/// update alert can compare it with releases. Stored in `versions\source\deployed.json`.
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+#[serde(default)]
+pub struct DeployedSource {
+    pub exe_sha256: String,
+    pub commit: String,
+}
+
+fn deployed_source_path(p: &PathConfig) -> PathBuf {
+    source_dir(p).join("deployed.json")
+}
+
+pub fn record_deployed_source(p: &PathConfig, exe_sha256: &str, commit: &str) {
+    if exe_sha256.is_empty() || commit.trim().is_empty() {
+        return;
+    }
+    let d = DeployedSource { exe_sha256: exe_sha256.to_ascii_lowercase(), commit: commit.trim().to_string() };
+    let _ = fs::create_dir_all(source_dir(p));
+    let _ = fs::write(deployed_source_path(p), serde_json::to_string_pretty(&d).unwrap_or_default());
+}
+
+pub fn deployed_source_commit(p: &PathConfig, active_sha256: Option<&str>) -> Option<String> {
+    let active = active_sha256?.to_ascii_lowercase();
+    let d: DeployedSource = serde_json::from_str(&fs::read_to_string(deployed_source_path(p)).ok()?).ok()?;
+    (d.exe_sha256 == active && !d.commit.trim().is_empty()).then_some(d.commit.trim().to_ascii_lowercase())
+}
+
 /// A source build finished while a release is active: keep it in the source slot (bin\ is not
 /// touched). Shaders are merged like the normal bin\shader-replace sync.
-pub fn store_source_build(p: &PathConfig, compiled_exe: &Path, shaders: Option<&Path>) -> Result<(usize, usize), String> {
+pub fn store_source_build(p: &PathConfig, compiled_exe: &Path, shaders: Option<&Path>, commit: &str) -> Result<(usize, usize), String> {
     let dir = source_dir(p);
     fs::create_dir_all(&dir).map_err(|e| tf!("Sürüm klasörü oluşturulamadı: {0}", e))?;
     let tmp = dir.join("larp.exe.tmp");
@@ -721,6 +767,7 @@ pub fn store_source_build(p: &PathConfig, compiled_exe: &Path, shaders: Option<&
             has_shaders: dir.join(SHADERS).is_dir(),
             saved_at: now_str(),
             origin: "build".into(),
+            commit: commit.trim().to_string(),
         },
     );
     Ok(cs)
@@ -858,7 +905,7 @@ mod tests {
             ("Larp/cache/pipeline.bin", b"EVIL"),
             ("Larp/../escape.txt", b"EVIL"),
         ]);
-        let rel = GhRelease { tag_name: "v1.2.4".into(), name: None, published_at: None, html_url: None, body: None, assets: vec![], draft: false, prerelease: false };
+        let rel = GhRelease { tag_name: "v1.2.4".into(), name: None, published_at: None, html_url: None, body: None, assets: vec![], draft: false, prerelease: false, target_commitish: None };
         let m = install_from_zip(&p, &rel, &asset("larp-v1.2.4-windows-UPDATE.zip"), &zp, "z").unwrap();
         assert_eq!(m.exe_sha256, sha);
         assert_eq!(m.shader_files, 1);
@@ -952,7 +999,7 @@ mod tests {
         let sh = root.join("target-shaders");
         fs::create_dir_all(&sh).unwrap();
         fs::write(sh.join("n.compute.dxil"), b"NEW").unwrap();
-        store_source_build(&p, &built, Some(&sh)).unwrap();
+        store_source_build(&p, &built, Some(&sh), "abc1234").unwrap();
         assert_eq!(fs::read(p.active_exe_path()).unwrap(), b"REL-124");
         activate(&p, &Target::Source).unwrap();
         assert_eq!(fs::read(p.active_exe_path()).unwrap(), b"NEW-SOURCE-BUILD");

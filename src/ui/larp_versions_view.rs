@@ -201,6 +201,8 @@ struct CachedRel {
     assets: Vec<CachedAsset>,
     #[serde(default)]
     body: Option<String>,
+    #[serde(default)]
+    target_commitish: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CachedAsset {
@@ -218,6 +220,7 @@ impl From<&GhRelease> for CachedRel {
             html_url: r.html_url.clone(),
             prerelease: r.prerelease,
             body: r.body.clone(),
+            target_commitish: r.target_commitish.clone(),
             assets: r
                 .assets
                 .iter()
@@ -241,6 +244,7 @@ impl From<CachedRel> for GhRelease {
                 .collect(),
             draft: false,
             prerelease: c.prerelease,
+            target_commitish: c.target_commitish,
         }
     }
 }

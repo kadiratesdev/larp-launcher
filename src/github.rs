@@ -64,6 +64,9 @@ pub struct GhRelease {
     pub draft: bool,
     #[serde(default)]
     pub prerelease: bool,
+    /// Tag target: a full commit SHA for recent larpcity releases, a branch name for older ones.
+    #[serde(default)]
+    pub target_commitish: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]

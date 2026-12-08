@@ -36,9 +36,9 @@ pub fn changelog_lines(body: &str, max: usize) -> Vec<String> {
         .collect()
 }
 
-/// Newest stable Windows (NVIDIA) release the user does not run yet, unless dismissed.
-pub fn release_alert(releases: &[GhRelease], installed_tags: &[String], active: &Active, dismissed: &str) -> Option<ReleaseAlert> {
-    let newest = releases
+/// Newest stable Windows (NVIDIA) release in the list.
+pub fn newest_stable_windows(releases: &[GhRelease]) -> Option<&GhRelease> {
+    releases
         .iter()
         .filter(|r| !r.draft && !r.prerelease && lv::pick_windows_asset(&r.assets).is_some())
         .max_by(|a, b| {
@@ -49,7 +49,20 @@ pub fn release_alert(releases: &[GhRelease], installed_tags: &[String], active: 
             } else {
                 std::cmp::Ordering::Equal
             }
-        })?;
+        })
+}
+
+/// Newest stable Windows (NVIDIA) release the user does not run yet, unless dismissed.
+/// `source_relation`: how the active source build's commit relates to the newest release's commit
+/// (`None` = unknown / not checked yet / offline).
+pub fn release_alert(
+    releases: &[GhRelease],
+    installed_tags: &[String],
+    active: &Active,
+    dismissed: &str,
+    source_relation: Option<crate::commit_compare::Relation>,
+) -> Option<ReleaseAlert> {
+    let newest = newest_stable_windows(releases)?;
     let tag = newest.tag_name.trim();
     if tag.is_empty() || tag.eq_ignore_ascii_case(dismissed.trim()) {
         return None;
@@ -61,6 +74,12 @@ pub fn release_alert(releases: &[GhRelease], installed_tags: &[String], active: 
     }
     // Something newer (or the same) already installed: no alert.
     if installed_tags.iter().any(|t| t.eq_ignore_ascii_case(tag) || crate::updater::is_newer(t, tag)) && !matches!(active, Active::Source | Active::None) {
+        return None;
+    }
+    // v1.11.1: a source build that already contains the release (ahead / identical) is not told
+    // to switch to it, and neither is a diverged or unknown one: only a source build *behind*
+    // the release gets the recommendation.
+    if matches!(active, Active::Source) && !source_relation.is_some_and(|r| r.release_is_newer()) {
         return None;
     }
     Some(ReleaseAlert {
@@ -112,6 +131,7 @@ mod tests {
             }],
             draft: false,
             prerelease: pre,
+            target_commitish: None,
         }
     }
 
@@ -126,6 +146,25 @@ mod tests {
         }
     }
 
+    use crate::commit_compare::Relation as R;
+
+
+    #[test]
+    fn source_build_vs_release_relation() {
+        let list = vec![rel("v1.2.4", false, "- a")];
+        let call = |rel_: Option<R>| release_alert(&list, &[], &Active::Source, "", rel_);
+        // Source build behind the release: recommend it.
+        assert_eq!(call(Some(R::SourceBehind)).map(|a| a.tag), Some("v1.2.4".to_string()));
+        // Ahead / identical: the source build already contains the release.
+        assert!(call(Some(R::SourceAhead)).is_none());
+        assert!(call(Some(R::Identical)).is_none());
+        // Diverged or unknown (not checked, offline): no recommendation.
+        assert!(call(Some(R::Diverged)).is_none());
+        assert!(call(None).is_none());
+        // A release user is unaffected by the relation.
+        assert!(release_alert(&list, &[], &Active::Release("v1.2.0".into()), "", Some(R::SourceAhead)).is_some());
+    }
+
     #[test]
     fn parses_changelog() {
         let body = "## What's new\n\n> - **Faster** loads\n---\n```\ncode\n```\n<!-- c -->\n- Fix B\n";
@@ -136,22 +175,22 @@ mod tests {
     #[test]
     fn release_alert_rules() {
         let list = vec![rel("v1.2.4", false, "- a"), rel("v1.2.5", false, "## Notes\n- new thing"), rel("v1.3.0-rc.1", true, "")];
-        let a = release_alert(&list, &[], &Active::Release("v1.2.4".into()), "").unwrap();
+        let a = release_alert(&list, &[], &Active::Release("v1.2.4".into()), "", None).unwrap();
         assert_eq!(a.tag, "v1.2.5");
         assert_eq!(a.changelog, vec!["Notes", "- new thing"]);
         assert_eq!(a.published, "2026-12-01");
         // Already on it / dismissed / newer installed and active.
-        assert!(release_alert(&list, &[], &Active::Release("v1.2.5".into()), "").is_none());
-        assert!(release_alert(&list, &[], &Active::Release("v1.2.4".into()), "v1.2.5").is_none());
-        assert!(release_alert(&list, &["v1.2.5".into()], &Active::Release("v1.2.4".into()), "").is_none());
+        assert!(release_alert(&list, &[], &Active::Release("v1.2.5".into()), "", None).is_none());
+        assert!(release_alert(&list, &[], &Active::Release("v1.2.4".into()), "v1.2.5", None).is_none());
+        assert!(release_alert(&list, &["v1.2.5".into()], &Active::Release("v1.2.4".into()), "", None).is_none());
         // Source build user still hears about it, marked installed if it is.
-        let s = release_alert(&list, &["v1.2.5".into()], &Active::Source, "").unwrap();
+        let s = release_alert(&list, &["v1.2.5".into()], &Active::Source, "", Some(R::SourceBehind)).unwrap();
         assert!(s.installed);
         // AMD-only / prerelease-only releases never alert.
         let mut amd = rel("v9.0.0", false, "");
         amd.assets[0].name = "larp-9.0.0-windows-amd-UPDATE.zip".into();
-        assert!(release_alert(&[amd], &[], &Active::Source, "").is_none());
-        assert!(release_alert(&[], &[], &Active::Source, "").is_none());
+        assert!(release_alert(&[amd], &[], &Active::Source, "", Some(R::SourceBehind)).is_none());
+        assert!(release_alert(&[], &[], &Active::Source, "", Some(R::SourceBehind)).is_none());
     }
 
     #[test]

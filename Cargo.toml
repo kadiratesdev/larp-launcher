@@ -1,6 +1,6 @@
 [package]
 name = "larp-launcher"
-version = "1.11.0"
+version = "1.11.1"
 edition = "2024"
 description = "Larp Launcher: live source builder, version archive and launcher for larpcity/larp"
 

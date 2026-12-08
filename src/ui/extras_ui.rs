@@ -185,6 +185,21 @@ enum BannerAction {
     OpenVersions,
 }
 
+/// Relation of the active source build's commit to the newest stable release's commit.
+/// `None` while unknown (commit not recorded, offline without a cached answer, still checking).
+pub fn source_relation(app: &mut LarpLauncherApp) -> Option<crate::commit_compare::Relation> {
+    let newest = crate::update_alerts::newest_stable_windows(&app.larp_versions.releases)?;
+    let tag = newest.tag_name.clone();
+    let release = crate::commit_compare::release_commit(&tag, &app.larp_versions.installed, &app.larp_versions.releases)?;
+    let active_sha = app.active_binary.sha256.as_deref();
+    let source = crate::larp_versions::deployed_source_commit(&app.config.paths, active_sha)
+        .or_else(|| crate::commit_compare::source_build_commit(active_sha, &app.archive_manifest))?;
+    let p = app.config.paths.clone();
+    let repo = p.source_path();
+    let token = app.config.github_token.clone();
+    app.commit_compare.get(&p, &repo, &release, &source, &token)
+}
+
 pub fn dashboard_banners(app: &mut LarpLauncherApp, ui: &mut Ui) {
     crash_card(app, ui);
     if !app.config.extras.update_alerts {
@@ -193,9 +208,18 @@ pub fn dashboard_banners(app: &mut LarpLauncherApp, ui: &mut Ui) {
     // Offline / rate-limited: load_list falls back to the cached list.
     let token = app.config.github_token.clone();
     app.larp_versions.ensure_list(&app.config.paths, token);
+    if app.commit_compare.pending() {
+        ui.ctx().request_repaint_after(Duration::from_millis(500));
+    }
     let active = app.larp_versions.active.clone().unwrap_or(Active::None);
     let installed: Vec<String> = app.larp_versions.installed.iter().map(|i| i.meta.tag.clone()).collect();
-    let rel_alert = crate::update_alerts::release_alert(&app.larp_versions.releases, &installed, &active, &app.config.extras.dismissed_release);
+    // v1.11.1: for a source build, compare its commit with the newest release's commit.
+    let relation = if matches!(active, Active::Source) {
+        source_relation(app)
+    } else {
+        None
+    };
+    let rel_alert = crate::update_alerts::release_alert(&app.larp_versions.releases, &installed, &active, &app.config.extras.dismissed_release, relation);
     let commit_alert = app.remote_status.as_ref().and_then(|st| {
         crate::update_alerts::commit_alert(&st.latest_commits, app.commits_ahead(), &active, &app.config.extras.dismissed_commit)
     });
