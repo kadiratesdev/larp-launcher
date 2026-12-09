@@ -1161,6 +1161,8 @@
 "Hikâye bu aşamada ilişki puanını kilitliyor.": "The story locks the relationship score at this point.",
 "Suç profili kalıcı kırılma noktasına ulaştı.": "The criminal profile has reached its permanent breaking point.",
 "Bu seviyeyi oyun belirler.": "The game sets this level.",
+"Profil düğmeleri bu seviyeyi sıfırlar.": "The profile buttons reset this level.",
+"İlişki seviyesi puandan ayrı kaydedilir.": "The relationship level is saved separately from the score.",
 "Bu değer bilinen düzenleme aralığının dışında.": "This value is outside the known editing range.",
 "Bu yuvada bu bölüm için tanınan düzenleme alanı yok.": "This slot has no recognized editable fields in this section.",
 "Karakterler ve ilişki": "Characters and relationship",

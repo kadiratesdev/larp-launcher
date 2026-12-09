@@ -1067,6 +1067,7 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
         .iter_mut()
         .filter(|(key, _)| field_tab(key) == draft.tab);
     let mut rendered = false;
+    let mut linked_values = Vec::new();
     egui::Grid::new(("save_editor_fields", draft.tab as u8))
         .striped(true)
         .spacing([20.0, 7.0])
@@ -1083,7 +1084,10 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
             for (key, value) in matching {
                 rendered = true;
                 let field = &draft.original.fields[key];
-                ui.label(field_label(key, field.label.as_deref()));
+                let label = ui.label(field_label(key, field.label.as_deref()));
+                if key == "relationshipLevel" {
+                    label.on_hover_text(tr("İlişki seviyesi puandan ayrı kaydedilir."));
+                }
                 let reason = match field.readonly.as_deref() {
                     Some("story_locked") => {
                         Some(tr("Hikâye bu aşamada ilişki puanını kilitliyor."))
@@ -1092,11 +1096,14 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                         Some(tr("Suç profili kalıcı kırılma noktasına ulaştı."))
                     }
                     Some("calculated") => Some(tr("Bu seviyeyi oyun belirler.")),
+                    Some("crime_profile_preset") => {
+                        Some(tr("Profil düğmeleri bu seviyeyi sıfırlar."))
+                    }
                     Some(_) => Some(tr("Bu değer bilinen düzenleme aralığının dışında.")),
                     None => None,
                 };
                 if let Some(reason) = reason {
-                    ui.label(format!("{:.*}", field.decimals, field.value))
+                    ui.label(format!("{:.*}", field.decimals, value))
                         .on_hover_text(reason);
                     ui.label(RichText::new(reason).color(pal::TEXT_MUTED));
                 } else {
@@ -1106,27 +1113,59 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                             .fixed_decimals(field.decimals)
                             .speed(if field.decimals == 0 { 1.0 } else { 0.1 }),
                     );
-                    if key.ends_with(".crime") {
-                        ui.horizontal(|ui| {
-                            if ui.button(tr("Profesyonel")).clicked() {
-                                *value = 4.0;
+                    if let Some(character) = key.strip_suffix(".crime") {
+                        let level_key = format!("{character}.profileLevel");
+                        if draft.original.fields.get(&level_key).is_some_and(|level| {
+                            level.readonly.as_deref() == Some("crime_profile_preset")
+                        }) {
+                            let preset = ui.horizontal(|ui| {
+                                if ui.button(tr("Profesyonel")).clicked() {
+                                    Some(4.0)
+                                } else if ui.button(tr("Sertleşmiş")).clicked() {
+                                    Some(-25.0)
+                                } else {
+                                    None
+                                }
+                            });
+                            if let Some(score) = preset.inner {
+                                *value = score;
+                                linked_values.push((level_key, 0.0));
                             }
-                            if ui.button(tr("Sertleşmiş")).clicked() {
-                                *value = -25.0;
-                            }
-                        });
+                        }
                     } else if key == "relationship"
                         || key.ends_with(".ability")
                         || key.contains(".armour.")
                     {
                         if ui.button(tr("Üst sınıra ayarla")).clicked() {
                             *value = field.max;
+                            if key == "relationship"
+                                && draft
+                                    .original
+                                    .fields
+                                    .get("relationshipLevel")
+                                    .is_some_and(|level| level.readonly.is_none())
+                            {
+                                // These cap and level pairs occur together in game-written saves.
+                                let level = match field.max as u8 {
+                                    69 => Some(2.0),
+                                    100 => Some(3.0),
+                                    _ => None,
+                                };
+                                if let Some(level) = level {
+                                    linked_values.push(("relationshipLevel".to_owned(), level));
+                                }
+                            }
                         }
                     }
                 }
                 ui.end_row();
             }
         });
+    for (linked_key, value) in linked_values {
+        if let Some((_, field)) = draft.values.iter_mut().find(|(key, _)| *key == linked_key) {
+            *field = value;
+        }
+    }
     if !rendered {
         ui.label(tr("Bu yuvada bu bölüm için tanınan düzenleme alanı yok."));
     }

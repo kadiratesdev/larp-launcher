@@ -75,10 +75,12 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
         let maximum = player.child("$0x41319109").and_then(Token::integer);
         let locked = player.child("$0x5a51aa09").and_then(Token::boolean);
         let disabled = player.child("$0xa166f47a").and_then(Token::boolean);
+        let mut level_readonly = Some("calculated");
         if let (Some(min), Some(max), Some(locked), Some(disabled)) =
             (minimum, maximum, locked, disabled)
         {
             if min >= 0 && min <= max && max <= 100 {
+                level_readonly = (locked || disabled).then_some("story_locked");
                 add(
                     fields,
                     "relationship",
@@ -86,7 +88,7 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                     min as f64,
                     max as f64,
                     0,
-                    (locked || disabled).then_some("story_locked"),
+                    level_readonly,
                 );
             }
         }
@@ -97,7 +99,7 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
             0.0,
             4.0,
             0,
-            Some("calculated"),
+            level_readonly,
         );
         if let Some(rows) = player.child("$0xdad204f6").and_then(Token::array) {
             for name in ["jason", "lucia"] {
@@ -109,6 +111,11 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                     continue;
                 }
                 let level = row.child("$0x5a5b3473");
+                let level_readonly = match level.and_then(Token::integer) {
+                    Some(0..=2) => "crime_profile_preset",
+                    Some(3) => "irredeemable",
+                    _ => "out_of_range",
+                };
                 add(
                     fields,
                     format!("{name}.profileLevel"),
@@ -116,7 +123,7 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                     0.0,
                     3.0,
                     0,
-                    Some("calculated"),
+                    Some(level_readonly),
                 );
                 add(
                     fields,
@@ -125,7 +132,7 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                     -100.0,
                     4.0,
                     2,
-                    (level.and_then(Token::integer) == Some(3)).then_some("irredeemable"),
+                    (level_readonly == "irredeemable").then_some("irredeemable"),
                 );
                 let Some(attributes) = row.child("$0x749dbb9e") else {
                     continue;
@@ -269,7 +276,9 @@ fn linked_clock(doc: &Document, changed: &BTreeMap<String, f64>) -> Option<Edit>
         .child("$0x45a134ec")?
         .child("$0xdee94c27")?
         .child("$0x98775f68")?;
-    if spawn.integer()? != old {
+    // Saves can capture these two clocks a second apart.
+    let offset = spawn.integer()?.checked_sub(old)?;
+    if !(-1..=1).contains(&offset) {
         return None;
     }
     let time = |i: usize| {
@@ -284,7 +293,7 @@ fn linked_clock(doc: &Document, changed: &BTreeMap<String, f64>) -> Option<Edit>
         .timestamp();
     Some(Edit {
         range: spawn.range(),
-        text: target.to_string(),
+        text: target.checked_add(offset)?.to_string(),
     })
 }
 
@@ -633,7 +642,9 @@ pub(super) fn edits(doc: &Document, changes: &BTreeMap<String, f64>) -> Result<V
             .get(name)
             .ok_or_else(|| tf!("Kayıt alanı bu yuvada bulunamadı: {0}", name))?;
         let f = &binding.info;
-        if f.readonly.is_some()
+        if f.readonly
+            .as_deref()
+            .is_some_and(|reason| reason != "crime_profile_preset" || value != 0.0)
             || !value.is_finite()
             || !(f.min..=f.max).contains(&value)
             || round(value, f.decimals) != value
