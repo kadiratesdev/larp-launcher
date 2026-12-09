@@ -1096,8 +1096,8 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                         Some(tr("Suç profili kalıcı kırılma noktasına ulaştı."))
                     }
                     Some("calculated") => Some(tr("Bu seviyeyi oyun belirler.")),
-                    Some("crime_profile_preset") => {
-                        Some(tr("Profil düğmeleri bu seviyeyi sıfırlar."))
+                    Some("linked_crime_profile") => {
+                        Some(tr("−100 üzerindeki yeni puanlar bu seviyeyi sıfırlar."))
                     }
                     Some(_) => Some(tr("Bu değer bilinen düzenleme aralığının dışında.")),
                     None => None,
@@ -1107,6 +1107,7 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                         .on_hover_text(reason);
                     ui.label(RichText::new(reason).color(pal::TEXT_MUTED));
                 } else {
+                    let previous_value = *value;
                     ui.add(
                         egui::DragValue::new(value)
                             .range(field.min..=field.max)
@@ -1115,8 +1116,8 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                     );
                     if let Some(character) = key.strip_suffix(".crime") {
                         let level_key = format!("{character}.profileLevel");
-                        if draft.original.fields.get(&level_key).is_some_and(|level| {
-                            level.readonly.as_deref() == Some("crime_profile_preset")
+                        if let Some(level) = draft.original.fields.get(&level_key).filter(|level| {
+                            level.readonly.as_deref() == Some("linked_crime_profile")
                         }) {
                             let preset = ui.horizontal(|ui| {
                                 if ui.button(tr("Profesyonel")).clicked() {
@@ -1129,7 +1130,12 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                             });
                             if let Some(score) = preset.inner {
                                 *value = score;
-                                linked_values.push((level_key, 0.0));
+                            }
+                            if preset.inner.is_some() || *value != previous_value {
+                                let clear_level = preset.inner.is_some()
+                                    || (*value > field.min && *value != field.value);
+                                let level = if clear_level { 0.0 } else { level.value };
+                                linked_values.push((level_key, level));
                             }
                         }
                     } else if key == "relationship"

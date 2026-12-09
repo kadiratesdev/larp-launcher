@@ -112,7 +112,7 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                 }
                 let level = row.child("$0x5a5b3473");
                 let level_readonly = match level.and_then(Token::integer) {
-                    Some(0..=2) => "crime_profile_preset",
+                    Some(0..=2) => "linked_crime_profile",
                     Some(3) => "irredeemable",
                     _ => "out_of_range",
                 };
@@ -644,7 +644,7 @@ pub(super) fn edits(doc: &Document, changes: &BTreeMap<String, f64>) -> Result<V
         let f = &binding.info;
         if f.readonly
             .as_deref()
-            .is_some_and(|reason| reason != "crime_profile_preset" || value != 0.0)
+            .is_some_and(|reason| reason != "linked_crime_profile" || value != 0.0)
             || !value.is_finite()
             || !(f.min..=f.max).contains(&value)
             || round(value, f.decimals) != value
