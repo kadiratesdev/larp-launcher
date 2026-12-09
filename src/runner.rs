@@ -115,6 +115,23 @@ pub fn spawn_game(
             }
         };
 
+        if config.edition.is_neo() {
+            let classic_pipelines = if config.larp_ws.paths.pipeline_cache_dir.trim().is_empty() {
+                config.larp_ws.paths.resolved_cache_dir().join("pipelines")
+            } else {
+                PathBuf::from(config.larp_ws.paths.pipeline_cache_dir.trim())
+            };
+            match crate::edition::link_neo_pipelines(&cache_dir, &classic_pipelines) {
+                Ok(Some(msg)) => {
+                    let _ = tx.send(GameEvent::LogLine(msg));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = tx.send(GameEvent::LogLine(e));
+                }
+            }
+        }
+
         if config.edition.is_neo() && config.paths.shader_replace_dir.trim() != "0" {
             let dest = config.paths.resolved_shader_replace_dir();
             let classic = config.larp_ws.paths.resolved_shader_replace_dir();

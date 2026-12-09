@@ -588,6 +588,12 @@ pub struct ExtrasConfig {
     /// Discord application client ID (created by the user in the Discord developer portal).
     pub discord_client_id: String,
     pub mod_profiles: Vec<ModProfile>,
+    /// v1.14.0: the guided tour was shown (or skipped) once.
+    pub tour_seen: bool,
+    /// v1.14.0: the first-run "release or source" welcome was answered.
+    pub welcome_seen: bool,
+    /// v1.14.0: "Bir daha sorma" keys of non-destructive confirmations (see `crate::confirm`).
+    pub confirm_skip: Vec<String>,
 }
 
 impl Default for ExtrasConfig {
@@ -601,6 +607,9 @@ impl Default for ExtrasConfig {
             discord_rpc: false,
             discord_client_id: String::new(),
             mod_profiles: Vec::new(),
+            tour_seen: false,
+            welcome_seen: false,
+            confirm_skip: Vec::new(),
         }
     }
 }
@@ -661,7 +670,7 @@ impl Default for LauncherConfig {
             extras: extras.clone(),
         };
         let mut neo_ws = crate::edition::Workspace::neo(&paths.game_dir);
-        crate::edition::separate_paths(&larp_ws.paths, &mut neo_ws.paths);
+        crate::edition::separate_paths(&mut larp_ws.paths, &mut neo_ws.paths);
         larp_ws.paths = paths.clone();
 
         Self {
@@ -700,14 +709,14 @@ pub fn parse_config_str(raw: &str) -> Result<(LauncherConfig, bool), String> {
         cfg.neo_ws = crate::edition::Workspace::neo(&cfg.paths.game_dir);
     }
     needs_save |= cfg.migrate();
-    cfg.separate_stores();
+    needs_save |= cfg.separate_stores();
     if has_stores {
         let ws = match cfg.edition {
             crate::edition::GameEdition::Larp => cfg.larp_ws.clone(),
             crate::edition::GameEdition::Neo => cfg.neo_ws.clone(),
         };
         ws.write_live(&mut cfg);
-        cfg.separate_stores();
+        needs_save |= cfg.separate_stores();
     } else {
         cfg.larp_ws = crate::edition::Workspace::from_live(&cfg);
     }
@@ -767,12 +776,32 @@ impl LauncherConfig {
         self.separate_stores();
     }
 
-    fn separate_stores(&mut self) {
-        crate::edition::separate_paths(&self.larp_ws.paths, &mut self.neo_ws.paths);
+    /// Returns true when a stored path or repo had to be pulled apart.
+    fn separate_stores(&mut self) -> bool {
+        let before_larp_src = self.larp_ws.paths.source_dir.clone();
+        let before_larp_dir = self.larp_ws.paths.larp_dir.clone();
+        let before_neo_src = self.neo_ws.paths.source_dir.clone();
+        let before_neo_dir = self.neo_ws.paths.larp_dir.clone();
+        let before_slug = self.larp_ws.build.repo_slug.clone();
+        if self.larp_ws.build.repo_slug == crate::edition::NEO_REPO_SLUG
+            || self.larp_ws.build.repo_url.contains("larpcity-neo")
+        {
+            self.larp_ws.build.repo_url = LARP_REPO_URL.to_string();
+            self.larp_ws.build.repo_slug = LARP_REPO_SLUG.to_string();
+        }
+        crate::edition::separate_paths(&mut self.larp_ws.paths, &mut self.neo_ws.paths);
         if self.edition == crate::edition::GameEdition::Neo {
             self.paths.larp_dir = self.neo_ws.paths.larp_dir.clone();
             self.paths.source_dir = self.neo_ws.paths.source_dir.clone();
+        } else {
+            self.paths.larp_dir = self.larp_ws.paths.larp_dir.clone();
+            self.paths.source_dir = self.larp_ws.paths.source_dir.clone();
         }
+        before_larp_src != self.larp_ws.paths.source_dir
+            || before_larp_dir != self.larp_ws.paths.larp_dir
+            || before_neo_src != self.neo_ws.paths.source_dir
+            || before_neo_dir != self.neo_ws.paths.larp_dir
+            || before_slug != self.larp_ws.build.repo_slug
     }
 
     pub fn config_file_path() -> PathBuf {

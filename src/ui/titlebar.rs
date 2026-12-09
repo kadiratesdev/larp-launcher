@@ -109,6 +109,9 @@ pub fn show_titlebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             );
             rx -= vw + 12.0;
 
+            if app.mode == AppMode::Game {
+                rx = crate::ui::tour::help_button(app, ui, bar, rx);
+            }
             if app.mode != AppMode::Picker {
                 rx = mode_switch(app, ui, bar, rx);
             }

@@ -298,11 +298,8 @@ fn show_release_list(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         resp
                     };
                     if resp.clicked() {
-                        if older {
-                            ask_confirm = Some(rel.tag_name.clone());
-                        } else {
-                            install = Some(rel.clone());
-                        }
+                        let req = crate::confirm::request_for_launcher_update(rel.clone(), older);
+                        crate::confirm::ask(app, ui.ctx(), req);
                     }
                     if let Some(u) = rel.html_url.as_deref() {
                         if ui.link(tr("GitHub'da aç")).clicked() {

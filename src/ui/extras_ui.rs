@@ -223,7 +223,8 @@ pub fn dashboard_banners(app: &mut LarpLauncherApp, ui: &mut Ui) {
     } else {
         None
     };
-    let rel_alert = if neo {
+    // v1.14.0: with no game exe the dashboard "Hızlı başlangıç" card offers the release instead.
+    let rel_alert = if neo || matches!(active, Active::None) {
         None
     } else {
         crate::update_alerts::release_alert(&app.larp_versions.releases, &installed, &active, &app.config.extras.dismissed_release, relation)
@@ -287,14 +288,17 @@ pub fn dashboard_banners(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.add_space(10.0);
     }
     match action {
-        Some(BannerAction::InstallRelease(r)) => crate::ui::larp_versions_view::start_install_and_activate(app, r),
+        Some(BannerAction::InstallRelease(r)) => {
+            let installed = app.larp_versions.installed.iter().any(|i| i.meta.tag.eq_ignore_ascii_case(&r.tag_name));
+            let req = crate::confirm::request_for_install_activate(r, false, installed);
+            crate::confirm::ask(app, ui.ctx(), req);
+        }
         Some(BannerAction::DismissRelease(t)) => {
             app.config.extras.dismissed_release = t;
             app.save_config();
         }
         Some(BannerAction::Build) => {
-            app.active_tab = NavTab::Build;
-            app.start_build();
+            crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_build(crate::confirm::ConfirmAction::BannerBuild));
         }
         Some(BannerAction::DismissCommit(s)) => {
             app.config.extras.dismissed_commit = s;
@@ -422,6 +426,28 @@ enum ProfileAction {
     Delete(usize),
 }
 
+/// Confirmed mod-profile switch (see `crate::confirm`).
+pub fn apply_mod_profile(app: &mut LarpLauncherApp, i: usize) {
+    let running = app.is_game_running() || crate::patch::process_running(&app.config.paths.active_exe_name);
+    let Some(pr) = app.config.extras.mod_profiles.get(i).cloned() else { return };
+    match crate::mod_profiles::apply(&app.config.paths, &pr, running) {
+                Ok(rep) => {
+                    let mut msg = tf!("{0} profiline geçildi ({1} açıldı, {2} kapatıldı).", pr.name, rep.enabled.len(), rep.disabled.len());
+                    if !rep.missing.is_empty() {
+                        msg.push(' ');
+                        msg.push_str(&tf!("Bulunamayan: {0}", rep.missing.join(", ")));
+                    }
+                    app.refresh_conflicts(true);
+                    if crate::conflicts::blocks(&app.conflict_hits) {
+                        msg.push(' ');
+                        msg.push_str(tr("Dikkat: çakışma var, oyunu başlatmadan önce çözün."));
+                    }
+                    app.push_toast(msg, false);
+                }
+                Err(e) => app.push_toast(e, true),
+            }
+    }
+
 pub fn mod_profiles_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
     let running = app.is_game_running() || crate::patch::process_running(&app.config.paths.active_exe_name);
     let current = crate::mod_profiles::matching_profile(&app.config.paths, &app.config.extras.mod_profiles).map(|p| p.name.clone());
@@ -461,23 +487,14 @@ pub fn mod_profiles_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
     });
     match action {
         Some(ProfileAction::Apply(i)) => {
-            let pr = app.config.extras.mod_profiles[i].clone();
-            match crate::mod_profiles::apply(&app.config.paths, &pr, running) {
-                Ok(rep) => {
-                    let mut msg = tf!("{0} profiline geçildi ({1} açıldı, {2} kapatıldı).", pr.name, rep.enabled.len(), rep.disabled.len());
-                    if !rep.missing.is_empty() {
-                        msg.push(' ');
-                        msg.push_str(&tf!("Bulunamayan: {0}", rep.missing.join(", ")));
-                    }
-                    app.refresh_conflicts(true);
-                    if crate::conflicts::blocks(&app.conflict_hits) {
-                        msg.push(' ');
-                        msg.push_str(tr("Dikkat: çakışma var, oyunu başlatmadan önce çözün."));
-                    }
-                    app.push_toast(msg, false);
-                }
-                Err(e) => app.push_toast(e, true),
-            }
+            let name = app.config.extras.mod_profiles.get(i).map(|p| p.name.clone()).unwrap_or_default();
+            let req = crate::confirm::request_for_apply_profile(i, &name);
+            crate::confirm::ask(app, ui.ctx(), req);
+        }
+        Some(ProfileAction::Delete(i)) => {
+            let name = app.config.extras.mod_profiles.get(i).map(|p| p.name.clone()).unwrap_or_default();
+            let req = crate::confirm::request_for_delete_profile(i, &name);
+            crate::confirm::ask(app, ui.ctx(), req);
         }
         Some(ProfileAction::Save(name)) => {
             let mut list = app.config.extras.mod_profiles.clone();
@@ -490,10 +507,6 @@ pub fn mod_profiles_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 }
                 Err(e) => app.push_toast(e, true),
             }
-        }
-        Some(ProfileAction::Delete(i)) => {
-            app.config.extras.mod_profiles.remove(i);
-            app.save_config();
         }
         None => {}
     }
@@ -571,12 +584,25 @@ pub fn saves_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
         let keep = app.config.extras.save_backup_keep;
         app.extras.run(tr("Yedekleniyor…").to_string(), move || saves::backup_now(&p, "elle", keep).map(|o| backup_outcome_text(&o)));
     }
-    if ask_restore.is_some() {
-        app.extras.confirm_restore = ask_restore;
+    if let Some(name) = ask_restore {
+        let req = crate::confirm::request_for_restore_saves(name);
+        crate::confirm::ask(app, ui.ctx(), req);
     }
-    restore_modal(app, ui.ctx());
 }
 
+/// Confirmed restore of a save backup (see `crate::confirm`).
+pub fn start_restore_saves(app: &mut LarpLauncherApp, name: String) {
+    app.extras.confirm_restore = None;
+    let running = app.is_game_running() || crate::patch::process_running(&app.config.paths.active_exe_name);
+    let p = app.config.paths.clone();
+    let keep = app.config.extras.save_backup_keep;
+    app.extras.run(tr("Geri yükleniyor…").to_string(), move || {
+        let r = saves::restore(&p, &name, keep, running)?;
+        Ok(tf!("{0} geri yüklendi ({1} dosya). Önceki hali: {2}", name, r.restored_files, backup_outcome_text(&r.safety_backup)))
+    });
+}
+
+#[allow(dead_code)]
 fn restore_modal(app: &mut LarpLauncherApp, ctx: &egui::Context) {
     let Some(name) = app.extras.confirm_restore.clone() else { return };
     let mut decision = None;
@@ -640,6 +666,16 @@ pub fn settings_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.label(RichText::new(tr("Client ID için discord.com/developers/applications adresinde bir uygulama oluşturun (adı Discord'da oyun adı olarak görünür) ve Application ID'yi buraya yapıştırın. Launcher hazır bir ID içermez.")).font(body_font(11.0)).color(pal::TEXT_MUTED));
         if !app.extras.discord_status.is_empty() {
             ui.label(RichText::new(&app.extras.discord_status).font(body_font(11.5)).color(pal::TEXT_SECONDARY));
+        }
+        if !app.config.extras.confirm_skip.is_empty() {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tf!("\"Bir daha sorma\" ile kapatılan onaylar: {0}", app.config.extras.confirm_skip.len())).font(body_font(12.0)).color(pal::TEXT_SECONDARY));
+                if ui.small_button(tr("Onayları yeniden aç")).clicked() {
+                    app.config.extras.confirm_skip.clear();
+                    changed = true;
+                }
+            });
         }
     });
     if changed {

@@ -27,6 +27,10 @@ pub struct SaveEditor {
     job: Option<mpsc::Receiver<Result<Output, String>>>,
     status: Option<(String, bool)>,
     allow_close: bool,
+    /// v1.14.0: a write into the game save approved in the "Emin misin?" modal.
+    approved_write: Option<crate::confirm::SaveWrite>,
+    /// A confirmation to open (the editor's inner functions have no access to the app).
+    confirm_request: Option<crate::confirm::ConfirmRequest>,
 }
 
 struct Draft {
@@ -402,6 +406,10 @@ impl SaveEditor {
         }
     }
 
+    pub fn approve_write(&mut self, kind: crate::confirm::SaveWrite) {
+        self.approved_write = Some(kind);
+    }
+
     pub fn show_confirmation(&mut self, ctx: &Context) {
         let Some(pending) = self.pending.take() else {
             return;
@@ -472,6 +480,9 @@ pub fn show(app: &mut LarpLauncherApp, ctx: &Context) {
                 });
             });
         });
+    if let Some(req) = app.save_editor.confirm_request.take() {
+        crate::confirm::ask(app, ctx, req);
+    }
 }
 
 #[derive(Clone)]
@@ -789,6 +800,8 @@ fn edit_slot(
     image: Option<&std::path::Path>,
     live: Option<&LiveGame>,
 ) {
+    let approved = editor.approved_write.take();
+    let mut ask_copy = false;
     ui.horizontal_wrapped(|ui| {
         if let Some(game) =
             live.filter(|_| profile.has_pending_game_save(editor.selected) && !editor.has_draft())
@@ -802,6 +815,10 @@ fn edit_slot(
             .on_disabled_hover_text(tr("Oyun açık. Kayda yazmak için oyunu kapatın."))
             .clicked()
             {
+                ask_copy = true;
+            }
+            let approved_copy = approved == Some(crate::confirm::SaveWrite::CopyToGame) && !game.running;
+            if approved_copy {
                 let mut profile = profile.clone();
                 let index = editor.selected;
                 let game = game.clone();
@@ -810,6 +827,9 @@ fn edit_slot(
                     Ok(Output::GameSaved(profile, backup))
                 });
             }
+        }
+        if ask_copy {
+            editor.confirm_request = Some(crate::confirm::request_for_save_editor(crate::confirm::SaveWrite::CopyToGame));
         }
         let label = if image.is_some() {
             tr("Oyun dosyasını değiştir")
@@ -953,6 +973,13 @@ fn edit_slot(
         }
     });
     ui.add_space(6.0);
+    if approved == Some(crate::confirm::SaveWrite::ApplyDraft) {
+        apply = true;
+    }
+    if apply && live.is_some() && approved != Some(crate::confirm::SaveWrite::ApplyDraft) {
+        editor.confirm_request = Some(crate::confirm::request_for_save_editor(crate::confirm::SaveWrite::ApplyDraft));
+        apply = false;
+    }
     if apply {
         let changes = draft.changes();
         let image = image.unwrap().to_owned();

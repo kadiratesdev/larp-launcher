@@ -294,23 +294,17 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 app.mods.dirty = true;
             }
             Action::Toggle(name, enable) => {
-                if crate::patch::process_running(&app.config.paths.active_exe_name) {
-                    app.push_toast(tr("Oyun çalışıyor; önce kapatın."), true);
-                } else {
-                    match mods::set_enabled(&app.config.paths, &name, enable) {
-                        Ok(m) => app.push_toast(m, false),
-                        Err(e) => app.push_toast(e, true),
-                    }
-                }
-                app.mods.dirty = true;
-                app.patch.scanned_dir.clear();
+                let req = crate::confirm::request_for_toggle_mod(name, enable);
+                crate::confirm::ask(app, ui.ctx(), req);
             }
             Action::Pick => pick_and_install(app),
             Action::OpenPatchCard => {
                 app.active_tab = NavTab::Tools;
                 app.tools_subtab = ToolsSubTab::TurkishPatch;
             }
-            Action::Migrate => app.mods.confirm_migrate = true,
+            Action::Migrate => {
+                crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_migrate_patch());
+            }
             Action::ConfirmMigrate => {
                 if crate::patch::process_running(&app.config.paths.active_exe_name) {
                     app.mods.confirm_migrate = false;
@@ -459,13 +453,9 @@ fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
     });
 
     match act {
-        Some(T::Install) => {
-            if let Some(r) = latest {
-                app.trainer.start_install(app.config.paths.clone(), r, app.config.paths.active_exe_name.clone());
-            }
-        }
-        Some(T::Disable) => app.trainer.start_disable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
-        Some(T::Enable) => app.trainer.start_enable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Install) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Trainer, crate::confirm::ModOp::Install, None)),
+        Some(T::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Trainer, crate::confirm::ModOp::Disable, None)),
+        Some(T::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Trainer, crate::confirm::ModOp::Enable, None)),
         Some(T::Check) => app.trainer.check(app.config.github_token.clone()),
         None => {}
     }
@@ -587,13 +577,9 @@ fn kerosene_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
     });
 
     match act {
-        Some(T::Install) => {
-            if let Some(r) = latest {
-                app.kerosene.start_install(app.config.paths.clone(), r, app.config.paths.active_exe_name.clone());
-            }
-        }
-        Some(T::Disable) => app.kerosene.start_disable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
-        Some(T::Enable) => app.kerosene.start_enable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Install) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Kerosene, crate::confirm::ModOp::Install, None)),
+        Some(T::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Kerosene, crate::confirm::ModOp::Disable, None)),
+        Some(T::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Kerosene, crate::confirm::ModOp::Enable, None)),
         Some(T::Check) => app.kerosene.check(app.config.github_token.clone()),
         None => {}
     }
@@ -708,14 +694,60 @@ fn optiscaler_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
     });
 
     match act {
-        Some(T::Install) => {
-            if let Some(r) = latest {
-                app.optiscaler.start_install(app.config.paths.clone(), r, app.config.paths.active_exe_name.clone());
-            }
-        }
-        Some(T::Disable) => app.optiscaler.start_disable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
-        Some(T::Enable) => app.optiscaler.start_enable(app.config.paths.clone(), app.config.paths.active_exe_name.clone()),
+        Some(T::Install) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::OptiScaler, crate::confirm::ModOp::Install, None)),
+        Some(T::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::OptiScaler, crate::confirm::ModOp::Disable, None)),
+        Some(T::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::OptiScaler, crate::confirm::ModOp::Enable, None)),
         Some(T::Check) => app.optiscaler.check(app.config.github_token.clone()),
         None => {}
+    }
+}
+
+/// Confirmed single-mod enable / disable (see `crate::confirm`).
+pub fn toggle_mod(app: &mut LarpLauncherApp, name: &str, enable: bool) {
+    if crate::patch::process_running(&app.config.paths.active_exe_name) {
+        app.push_toast(tr("Oyun çalışıyor; önce kapatın."), true);
+    } else {
+        match mods::set_enabled(&app.config.paths, name, enable) {
+            Ok(m) => app.push_toast(m, false),
+            Err(e) => app.push_toast(e, true),
+        }
+    }
+    app.mods.dirty = true;
+    app.patch.scanned_dir.clear();
+}
+
+/// Confirmed Trainer / Kerosene / OptiScaler install, enable or disable.
+pub fn run_mod_tool(app: &mut LarpLauncherApp, kind: crate::confirm::ModKind, op: crate::confirm::ModOp) {
+    use crate::confirm::{ModKind, ModOp};
+    let p = app.config.paths.clone();
+    let exe = app.config.paths.active_exe_name.clone();
+    match kind {
+        ModKind::Trainer => match op {
+            ModOp::Install => {
+                if let Some(r) = app.trainer.latest.clone() {
+                    app.trainer.start_install(p, r, exe);
+                }
+            }
+            ModOp::Disable => app.trainer.start_disable(p, exe),
+            ModOp::Enable => app.trainer.start_enable(p, exe),
+        },
+        ModKind::Kerosene => match op {
+            ModOp::Install => {
+                if let Some(r) = app.kerosene.latest.clone() {
+                    app.kerosene.start_install(p, r, exe);
+                }
+            }
+            ModOp::Disable => app.kerosene.start_disable(p, exe),
+            ModOp::Enable => app.kerosene.start_enable(p, exe),
+        },
+        ModKind::OptiScaler => match op {
+            ModOp::Install => {
+                if let Some(r) = app.optiscaler.latest.clone() {
+                    app.optiscaler.start_install(p, r, exe);
+                }
+            }
+            ModOp::Disable => app.optiscaler.start_disable(p, exe),
+            ModOp::Enable => app.optiscaler.start_enable(p, exe),
+        },
     }
 }

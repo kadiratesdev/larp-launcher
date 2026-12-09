@@ -381,7 +381,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         )
                         .clicked()
                         {
-                            app.cancel_build();
+                            crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_cancel_build());
                         }
                     } else {
                         if primary_button(
@@ -396,7 +396,7 @@ pub fn show_build_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         )
                         .clicked()
                         {
-                            app.start_build();
+                            crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_build(crate::confirm::ConfirmAction::Build { open_build_tab: false }));
                         }
                     }
 

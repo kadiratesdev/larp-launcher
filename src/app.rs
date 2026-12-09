@@ -76,6 +76,13 @@ pub struct LarpLauncherApp {
     /// The game edition is held separately in the project configuration.
     pub mode: AppMode,
     pub save_editor: crate::ui::save_editor_view::SaveEditor,
+    /// v1.14.0: guided tour + release-first onboarding.
+    pub tour: crate::ui::tour::TourState,
+    pub onboarding: crate::ui::onboarding::OnboardingState,
+    /// v1.14.0: open "Emin misin?" confirmation.
+    pub confirm: crate::confirm::ConfirmState,
+    /// v1.14.0: "?" help for the dashboard quick settings card.
+    pub quick_help: crate::ui::quick_help::QuickHelpState,
     pub active_tab: NavTab,
     pub settings_subtab: SettingsSubTab,
     pub tools_subtab: ToolsSubTab,
@@ -204,6 +211,10 @@ impl LarpLauncherApp {
             config,
             mode: AppMode::Picker,
             save_editor: Default::default(),
+            confirm: Default::default(),
+            quick_help: Default::default(),
+            tour: Default::default(),
+            onboarding: Default::default(),
             // Optional start tab for headless captures (LARP_START_TAB=build|settings|tools)
             active_tab: match std::env::var("LARP_START_TAB").unwrap_or_default().as_str() {
                 "build" => NavTab::Build,
@@ -398,6 +409,8 @@ impl LarpLauncherApp {
             self.push_toast(tr("Oyun, derleme veya kurulum sürerken proje değiştirilemez."), true);
             return;
         }
+        self.tour.active = false;
+        self.onboarding.welcome_open = false;
         let _ = self.config.save();
         self.mode = AppMode::Picker;
     }
@@ -1030,6 +1043,7 @@ impl LarpLauncherApp {
             self.push_toast(msg, is_err);
             self.refresh_archive_state();
             self.refresh_conflicts(true);
+            crate::ui::onboarding::after_version_job(self, is_err);
         }
         if let Some((msg, is_err)) = self.optiscaler.poll(&self.config.paths, self.config.launch.no_mods) {
             self.push_toast(msg, is_err);
@@ -1377,6 +1391,8 @@ impl eframe::App for LarpLauncherApp {
                 crate::ui::picker::show_picker(self, ctx);
             }
             self.save_editor.show_confirmation(ctx);
+            crate::ui::confirm_ui::show(self, ctx);
+            crate::ui::quick_help::show(self, ctx);
             self.show_toast_overlay(ctx);
             self.paint_window_border(ctx);
             return;
@@ -1418,6 +1434,17 @@ impl eframe::App for LarpLauncherApp {
         crate::ui::deps_ui::show_missing_deps_modal(self, ctx);
         crate::ui::conflicts_ui::show_conflict_modal(self, ctx);
         self.save_editor.show_confirmation(ctx);
+
+        // v1.14.0: first-run welcome (release or source) and the guided tour overlay
+        crate::ui::onboarding::welcome_modal(self, ctx);
+        crate::ui::onboarding::auto_start(self);
+        crate::ui::tour::show(self, ctx);
+
+        // v1.14.0: "Emin misin?" for critical actions (above everything else)
+        crate::ui::confirm_ui::show(self, ctx);
+
+        // v1.14.0: "?" help for the quick settings card
+            crate::ui::quick_help::show(self, ctx);
 
         // Floating toast notifications
         self.show_toast_overlay(ctx);

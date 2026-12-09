@@ -161,6 +161,26 @@ pub fn default_neo_source() -> String {
     base.join("Larp-Launcher").join("repo-neo").to_string_lossy().to_string()
 }
 
+pub fn default_classic_source() -> String {
+    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("Larp-Launcher").join("repo").to_string_lossy().to_string()
+}
+
+/// `CNF-Larp` when that folder is already there, otherwise `Larp`.
+pub fn default_classic_runtime() -> String {
+    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    let cnf = base.join("CNF-Larp");
+    let larp = base.join("Larp");
+    let chosen = if cnf.is_dir() {
+        cnf
+    } else if larp.is_dir() {
+        larp
+    } else {
+        cnf
+    };
+    chosen.to_string_lossy().to_string()
+}
+
 pub fn neo_paths(game_dir: &str) -> PathConfig {
     let mut p = PathConfig::default();
     p.larp_dir = default_neo_runtime();
@@ -279,23 +299,233 @@ pub fn seed_neo_shader_replace(dest: &Path, candidates: &[PathBuf]) -> Result<Op
     )))
 }
 
-/// Neo must never share the classic runtime or source checkout.
-pub fn separate_paths(classic: &PathConfig, neo: &mut PathConfig) {
-    if same_dir(&neo.larp_dir, &classic.larp_dir) {
-        let fallback = default_neo_runtime();
-        neo.larp_dir = if same_dir(&fallback, &classic.larp_dir) {
-            format!("{}-neo", fallback.trim_end_matches(['\\', '/']))
+/// Point Neo's `<cache>\pipelines` at the classic pipeline folder.
+///
+/// The C++ host always stores compiled pipelines in `<LARP_CACHE_DIR>\pipelines`
+/// and does not read `LARP_PIPELINE_CACHE_DIR`. A junction keeps one folder on
+/// disk. Blob names are a hash of the translated shaders, so a matching
+/// translator loads the existing files instead of compiling them again.
+/// Files Neo already wrote are copied across only when the shared folder
+/// lacks them; nothing already there is overwritten.
+pub fn link_neo_pipelines(neo_cache: &Path, classic_pipelines: &Path) -> Result<Option<String>, String> {
+    if !classic_pipelines.is_dir() {
+        return Ok(None);
+    }
+    let neo_pipe = neo_cache.join("pipelines");
+    if same_dir(&neo_pipe.to_string_lossy(), &classic_pipelines.to_string_lossy()) {
+        return Ok(None);
+    }
+    if neo_pipe.starts_with(classic_pipelines) || classic_pipelines.starts_with(&neo_pipe) {
+        return Ok(None);
+    }
+    if reparse_point(&neo_pipe) {
+        let target = std::fs::read_link(&neo_pipe).unwrap_or_default();
+        if same_dir(&target.to_string_lossy(), &classic_pipelines.to_string_lossy()) {
+            return Ok(None);
+        }
+        return Err(tf!(
+            "Pipeline klasörü başka bir yere bağlı: {0}",
+            neo_pipe.display()
+        ));
+    }
+    if neo_pipe.exists() {
+        copy_missing(&neo_pipe, classic_pipelines)?;
+        let backup = spare_dir(neo_cache, "pipelines-own");
+        std::fs::rename(&neo_pipe, &backup).map_err(|e| {
+            tf!("Neo pipeline klasörü kenara alınamadı ({0}): {1}", neo_pipe.display(), e)
+        })?;
+        if let Err(e) = make_junction(&neo_pipe, classic_pipelines) {
+            let _ = std::fs::rename(&backup, &neo_pipe);
+            return Err(e);
+        }
+    } else if let Err(e) = make_junction(&neo_pipe, classic_pipelines) {
+        return Err(e);
+    }
+    Ok(Some(tf!(
+        "Pipeline önbelleği ortak: {0}. Aynı ekran kartı ve sürücüde kayıtlı pipeline'lar yeniden derlenmez.",
+        classic_pipelines.display()
+    )))
+}
+
+fn spare_dir(parent: &Path, stem: &str) -> PathBuf {
+    let first = parent.join(stem);
+    if !first.exists() {
+        return first;
+    }
+    for n in 2..100 {
+        let path = parent.join(format!("{stem}-{n}"));
+        if !path.exists() {
+            return path;
+        }
+    }
+    parent.join(format!("{stem}-{}", std::process::id()))
+}
+
+fn copy_missing(from: &Path, to: &Path) -> Result<(), String> {
+    let mut stack = vec![from.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let rd = std::fs::read_dir(&dir)
+            .map_err(|e| tf!("Pipeline klasörü okunamadı ({0}): {1}", dir.display(), e))?;
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if reparse_point(&path) {
+                continue;
+            }
+            let rel = path.strip_prefix(from).unwrap_or(&path);
+            let dest = to.join(rel);
+            let kind = entry.file_type().map_err(|e| {
+                tf!("Pipeline dosyası okunamadı ({0}): {1}", path.display(), e)
+            })?;
+            if kind.is_dir() {
+                stack.push(path);
+            } else if !dest.exists() {
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| {
+                        tf!("Pipeline klasörü oluşturulamadı ({0}): {1}", parent.display(), e)
+                    })?;
+                }
+                std::fs::copy(&path, &dest).map_err(|e| {
+                    tf!("Pipeline dosyası kopyalanamadı ({0}): {1}", path.display(), e)
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reparse_point(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        return std::fs::symlink_metadata(path)
+            .map(|m| m.file_attributes() & 0x400 != 0)
+            .unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn make_junction(link: &Path, target: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        if let Some(parent) = link.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                tf!("Pipeline klasörü oluşturulamadı ({0}): {1}", parent.display(), e)
+            })?;
+        }
+        let script = std::env::temp_dir().join(format!(
+            "larp-junction-{}-{}.cmd",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let body = format!(
+            "@echo off\r\nmklink /J \"{}\" \"{}\"\r\nif errorlevel 1 exit /b 1\r\n",
+            link.display().to_string().replace('%', "%%"),
+            target.display().to_string().replace('%', "%%")
+        );
+        std::fs::write(&script, body)
+            .map_err(|e| tf!("Pipeline bağlantı dosyası yazılamadı: {0}", e))?;
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.arg("/d").arg("/c").arg(&script);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let ran = cmd.output();
+        let _ = std::fs::remove_file(&script);
+        let output = ran.map_err(|e| tf!("Pipeline klasörü bağlanamadı: {0}", e))?;
+        if output.status.success() && link.exists() {
+            return Ok(());
+        }
+        let detail = String::from_utf8_lossy(&output.stderr);
+        let detail = if detail.trim().is_empty() {
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
         } else {
-            fallback
+            detail.trim().to_string()
         };
+        return Err(tf!("Pipeline klasörü bağlanamadı: {0}", detail));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (link, target);
+        Err(tr("Pipeline klasörü bu sistemde bağlanamıyor.").to_string())
+    }
+}
+
+fn step_off(shared: &str, home: String) -> String {
+    if same_dir(shared, &home) {
+        format!("{}-off", home.trim_end_matches(['\\', '/']))
+    } else {
+        home
+    }
+}
+
+/// True when `path` is `home` with one or more `-neo` / `-off` suffixes.
+/// That suffix is how an older launcher walked off the folder CMake configured.
+fn alias_of_home(path: &str, home: &str) -> bool {
+    fn norm(s: &str) -> String {
+        s.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_ascii_lowercase()
+    }
+    let home = norm(home);
+    let mut cur = norm(path);
+    if home.is_empty() || cur == home {
+        return false;
+    }
+    loop {
+        let next = cur.strip_suffix("-neo").or_else(|| cur.strip_suffix("-off"));
+        let Some(next) = next else {
+            return false;
+        };
+        if next.is_empty() || next.ends_with(':') {
+            return false;
+        }
+        if next == home {
+            return true;
+        }
+        cur = next.to_string();
+    }
+}
+
+/// Neo must never share the classic runtime or source checkout.
+///
+/// The folder that is already Neo's home stays with Neo. Moving it to
+/// `repo-neo-neo` breaks CMake: both folders share `../larpcity-neo-build`,
+/// and that cache still names the original source.
+pub fn separate_paths(classic: &mut PathConfig, neo: &mut PathConfig) {
+    let neo_rt = default_neo_runtime();
+    let neo_src = default_neo_source();
+    if alias_of_home(&neo.larp_dir, &neo_rt) {
+        neo.larp_dir = neo_rt.clone();
+    }
+    if alias_of_home(&neo.source_dir, &neo_src) {
+        neo.source_dir = neo_src.clone();
+    }
+    if alias_of_home(&classic.larp_dir, &neo_rt) {
+        classic.larp_dir = step_off(&neo.larp_dir, default_classic_runtime());
+    }
+    if alias_of_home(&classic.source_dir, &neo_src) {
+        classic.source_dir = step_off(&neo.source_dir, default_classic_source());
+    }
+    if same_dir(&neo.larp_dir, &classic.larp_dir) {
+        if same_dir(&classic.larp_dir, &neo_rt) {
+            classic.larp_dir = step_off(&neo.larp_dir, default_classic_runtime());
+        } else {
+            neo.larp_dir = step_off(&classic.larp_dir, neo_rt);
+        }
     }
     if same_dir(&neo.source_dir, &classic.source_dir) {
-        let fallback = default_neo_source();
-        neo.source_dir = if same_dir(&fallback, &classic.source_dir) {
-            format!("{}-neo", fallback.trim_end_matches(['\\', '/']))
+        if same_dir(&classic.source_dir, &neo_src) {
+            classic.source_dir = step_off(&neo.source_dir, default_classic_source());
         } else {
-            fallback
-        };
+            neo.source_dir = step_off(&classic.source_dir, neo_src.clone());
+        }
     }
 }
 
@@ -370,17 +600,45 @@ mod tests {
 
     #[test]
     fn neo_paths_stay_apart_from_classic() {
-        let classic = PathConfig {
+        let mut classic = PathConfig {
             larp_dir: default_neo_runtime(),
             source_dir: default_neo_source(),
             game_dir: r"D:\Game".into(),
             ..PathConfig::default()
         };
         let mut neo = neo_paths(r"D:\Game");
-        separate_paths(&classic, &mut neo);
+        separate_paths(&mut classic, &mut neo);
+        assert!(same_dir(&neo.larp_dir, &default_neo_runtime()));
+        assert!(same_dir(&neo.source_dir, &default_neo_source()));
         assert!(!same_dir(&neo.larp_dir, &classic.larp_dir));
         assert!(!same_dir(&neo.source_dir, &classic.source_dir));
         assert_eq!(neo.game_dir, r"D:\Game");
+
+        let mut classic = PathConfig {
+            larp_dir: r"C:\Classic".into(),
+            source_dir: r"C:\src-larp".into(),
+            game_dir: r"D:\Game".into(),
+            ..PathConfig::default()
+        };
+        let mut neo = classic.clone();
+        separate_paths(&mut classic, &mut neo);
+        assert!(same_dir(&classic.larp_dir, r"C:\Classic"));
+        assert!(same_dir(&classic.source_dir, r"C:\src-larp"));
+        assert!(same_dir(&neo.larp_dir, &default_neo_runtime()));
+        assert!(same_dir(&neo.source_dir, &default_neo_source()));
+
+        let mut classic = PathConfig {
+            larp_dir: format!("{}-neo", default_neo_runtime().trim_end_matches(['\\', '/'])),
+            source_dir: format!("{}-neo", default_neo_source().trim_end_matches(['\\', '/'])),
+            game_dir: r"D:\Game".into(),
+            ..PathConfig::default()
+        };
+        let mut neo = classic.clone();
+        separate_paths(&mut classic, &mut neo);
+        assert!(same_dir(&neo.larp_dir, &default_neo_runtime()));
+        assert!(same_dir(&neo.source_dir, &default_neo_source()));
+        assert!(!same_dir(&classic.larp_dir, &neo.larp_dir));
+        assert!(!same_dir(&classic.source_dir, &neo.source_dir));
     }
 
     #[test]
@@ -438,6 +696,35 @@ mod tests {
         let missing = root.join("empty");
         assert!(seed_neo_shader_replace(&missing, &[root.join("nope")]).unwrap().is_none());
         assert!(!missing.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn neo_pipeline_link_keeps_classic_files_and_adds_missing_ones() {
+        let root = std::env::temp_dir().join(format!("larp-neo-pipelines-{}", std::process::id()));
+        let link = root.join("neo").join("pipelines");
+        if reparse_point(&link) {
+            let _ = std::fs::remove_dir(&link);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let classic = root.join("classic");
+        let bucket = classic.join("blobs-windows-v1-test");
+        std::fs::create_dir_all(&bucket).unwrap();
+        std::fs::write(bucket.join("a.blob"), b"classic").unwrap();
+        let neo_cache = root.join("neo");
+        let neo_bucket = neo_cache.join("pipelines").join("blobs-windows-v1-test");
+        std::fs::create_dir_all(&neo_bucket).unwrap();
+        std::fs::write(neo_bucket.join("a.blob"), b"neo-copy").unwrap();
+        std::fs::write(neo_cache.join("pipelines").join("only-neo.txt"), b"new").unwrap();
+
+        let msg = link_neo_pipelines(&neo_cache, &classic).unwrap();
+        assert!(msg.is_some());
+        assert_eq!(std::fs::read(link.join("blobs-windows-v1-test").join("a.blob")).unwrap(), b"classic");
+        assert_eq!(std::fs::read(classic.join("only-neo.txt")).unwrap(), b"new");
+        assert!(reparse_point(&link));
+        assert!(link_neo_pipelines(&neo_cache, &classic).unwrap().is_none());
+
+        let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -87,7 +87,17 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                     label
                 };
                 let selected = app.active_tab == tab;
-                if sidebar_nav_button(ui, label, icon, selected, badge.as_deref()).clicked() {
+                let nav = sidebar_nav_button(ui, label, icon, selected, badge.as_deref());
+                let tour_key = match tab {
+                    NavTab::Mods => Some("nav:mods"),
+                    NavTab::Settings => Some("nav:settings"),
+                    NavTab::Build => Some("nav:build"),
+                    _ => None,
+                };
+                if let Some(k) = tour_key {
+                    crate::ui::tour::mark(ui, k, nav.rect);
+                }
+                if nav.clicked() {
                     app.active_tab = tab;
                 }
             }
@@ -444,10 +454,10 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                 app.active_tab = NavTab::Tools;
             }
             if let Some(id) = restore_id {
-                app.restore_archive_entry(&id);
+                crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_restore_archive(id));
             }
             if let Some(id) = delete_id {
-                app.delete_archive_entry(&id);
+                crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_delete_archive(id));
             }
             if let Some(id) = toggle_pin_id {
                 app.toggle_archive_pin(&id);

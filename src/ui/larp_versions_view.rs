@@ -73,6 +73,12 @@ impl LarpVersionsUi {
         }
     }
 
+    /// Bytes done / total of the running download (v1.14.0 quick start card).
+    pub fn progress_bytes(&self) -> Option<(u64, u64)> {
+        self.job.as_ref()?;
+        Some((self.progress.0.load(Ordering::Relaxed), self.progress.1.load(Ordering::Relaxed)))
+    }
+
     /// Drop the cached larpcity/larp release list so a project switch cannot install it here.
     pub fn reset_remote(&mut self) {
         self.releases.clear();
@@ -285,7 +291,7 @@ pub fn start_activate(app: &mut LarpLauncherApp, target: Target) {
     app.larp_versions.run(label, move |_| lv::activate(&p, &target));
 }
 
-fn start_download(app: &mut LarpLauncherApp, rel: GhRelease) {
+pub fn start_download(app: &mut LarpLauncherApp, rel: GhRelease) {
     if app.larp_versions.job.is_some() {
         return;
     }
@@ -327,7 +333,7 @@ pub fn start_install_and_activate(app: &mut LarpLauncherApp, rel: GhRelease) {
     });
 }
 
-fn start_remove(app: &mut LarpLauncherApp, tag: String) {
+pub fn start_remove(app: &mut LarpLauncherApp, tag: String) {
     if let Some(r) = blocked_reason(app) {
         app.push_toast(r, true);
         return;
@@ -369,7 +375,7 @@ pub fn dashboard_line(app: &mut LarpLauncherApp, ui: &mut Ui) {
         return;
     }
     let is_release = matches!(app.larp_versions.active, Some(Active::Release(_)));
-    ui.horizontal_wrapped(|ui| {
+    let line = ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(tr("Oyun sürümü:")).font(body_font(12.5)).color(pal::TEXT_MUTED));
         status_pill(ui, &label, if is_release { pal::GOLD } else { pal::MINT });
         if app.larp_versions.changed_by_hand {
@@ -379,6 +385,7 @@ pub fn dashboard_line(app: &mut LarpLauncherApp, ui: &mut Ui) {
             app.active_tab = NavTab::LarpVersions;
         }
     });
+    crate::ui::tour::mark(ui, "version_line", line.response.rect);
     ui.add_space(10.0);
 }
 
@@ -435,7 +442,10 @@ pub fn show_larp_versions_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
         .id_salt("larp_versions_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let top = ui.cursor().top();
             active_card(app, ui);
+            let r = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.min_rect().bottom()));
+            crate::ui::tour::mark(ui, "releases", r);
             ui.add_space(12.0);
             crate::ui::extras_ui::shader_cache_card(app, ui);
             ui.add_space(12.0);
@@ -509,7 +519,8 @@ fn active_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         }
     });
     if go_source {
-        start_activate(app, Target::Source);
+        let req = crate::confirm::request_for_activate(Target::Source, false);
+        crate::confirm::ask(app, ui.ctx(), req);
     }
 }
 
@@ -578,12 +589,17 @@ fn releases_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         }
     });
     match action {
-        Some(RowAction::Download(r)) => start_download(app, r),
-        Some(RowAction::Activate(t)) => start_activate(app, Target::Release(t)),
-        Some(RowAction::AskRemove(t)) => app.larp_versions.confirm_remove = Some(t),
-        Some(RowAction::Remove(t)) => {
-            app.larp_versions.confirm_remove = None;
-            start_remove(app, t);
+        Some(RowAction::Download(r)) => {
+            let req = crate::confirm::request_for_download(r);
+            crate::confirm::ask(app, ui.ctx(), req);
+        }
+        Some(RowAction::Activate(t)) => {
+            let req = crate::confirm::request_for_activate(Target::Release(t), false);
+            crate::confirm::ask(app, ui.ctx(), req);
+        }
+        Some(RowAction::AskRemove(t)) | Some(RowAction::Remove(t)) => {
+            let req = crate::confirm::request_for_remove_release(t);
+            crate::confirm::ask(app, ui.ctx(), req);
         }
         Some(RowAction::CancelRemove) => app.larp_versions.confirm_remove = None,
         None => {}

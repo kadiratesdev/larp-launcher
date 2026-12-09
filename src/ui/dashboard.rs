@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 #[allow(unused_imports)]
 use crate::tf;
-use crate::app::{LarpLauncherApp, NavTab};
+use crate::app::{LarpLauncherApp, NavTab, SettingsSubTab};
 use crate::config::ConsoleMode;
 use crate::theme::{
     self, VectorIcon, body_font, bold_font, mono_font, primary_button,
@@ -48,6 +48,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
             );
             ui.add_space(8.0);
 
+            crate::ui::onboarding::quick_card(app, ui);
             crate::ui::larp_versions_view::dashboard_line(app, ui);
             crate::ui::extras_ui::dashboard_banners(app, ui);
             crate::ui::conflicts_ui::conflict_card(app, ui);
@@ -75,7 +76,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     } else {
                         tf!("Pipeline Yükleniyor • {0}", elapsed)
                     };
-                    if primary_button(
+                    let stop = primary_button(
                         ui,
                         tr("Oyunu durdur"),
                         Some(&sub),
@@ -84,9 +85,9 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         Color32::WHITE,
                         VectorIcon::Stop,
                         true,
-                    )
-                    .clicked()
-                    {
+                    );
+                    crate::ui::tour::mark(ui, "play", stop.rect);
+                    if stop.clicked() {
                         app.stop_game();
                     }
                 } else {
@@ -96,7 +97,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         } else {
                             "Standart"
                         });
-                    if primary_button(
+                    let play = primary_button(
                         ui,
                         tr("Oyunu başlat"),
                         Some(&sub),
@@ -105,9 +106,9 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         Color32::WHITE,
                         VectorIcon::Play,
                         can_play,
-                    )
-                    .clicked()
-                    {
+                    );
+                    crate::ui::tour::mark(ui, "play", play.rect);
+                    if play.clicked() {
                         app.launch_game(false);
                     }
                 }
@@ -123,7 +124,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     )
                     .clicked()
                     {
-                        app.cancel_build();
+                        crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_cancel_build());
                     }
                 } else {
                     let (btn_title, btn_sub, c1, c2) = match commits_ahead {
@@ -152,8 +153,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     )
                     .clicked()
                     {
-                        app.start_build();
-                        app.active_tab = NavTab::Build;
+                        crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_build(crate::confirm::ConfirmAction::Build { open_build_tab: true }));
                     }
                 }
 
@@ -170,7 +170,7 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 )
                 .clicked()
                 {
-                    app.launch_game(true);
+                    crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_preload());
                 }
 
                 if secondary_button(
@@ -275,8 +275,13 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                     .color(pal::TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button(tr("Tüm parametreler →")).clicked() {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if crate::ui::quick_help::all_params_button(ui).clicked() {
                     app.active_tab = NavTab::Settings;
+                    app.settings_subtab = SettingsSubTab::ConsolePerf;
+                }
+                if crate::ui::quick_help::help_button(ui).clicked() {
+                    app.quick_help.open = true;
                 }
             });
         });
@@ -305,7 +310,9 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                             switch_to = Some(idx);
                         }
                     }
-                });
+                })
+                .response
+                .on_hover_text(crate::ui::quick_help::tip("Profil"));
             if let Some(idx) = switch_to {
                 app.apply_profile(idx);
             }
@@ -325,6 +332,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                     app.config.launch.console_mode == ConsoleMode::SeriesS,
                     tr("Series S"),
                 )
+                .on_hover_text(crate::ui::quick_help::tip("Konsol: Series S / Series X"))
                 .clicked()
             {
                 app.config.launch.console_mode = ConsoleMode::SeriesS;
@@ -335,6 +343,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                     app.config.launch.console_mode == ConsoleMode::SeriesX,
                     tr("Series X"),
                 )
+                .on_hover_text(crate::ui::quick_help::tip("Konsol: Series S / Series X"))
                 .clicked()
             {
                 app.config.launch.console_mode = ConsoleMode::SeriesX;
@@ -354,6 +363,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
             for fps in ["30", "40", "60"] {
                 if ui
                     .selectable_label(app.config.launch.frame_rate == fps, fps)
+                    .on_hover_text(crate::ui::quick_help::tip("FPS: 30 / 40 / 60"))
                     .clicked()
                 {
                     app.config.launch.frame_rate = fps.to_string();
@@ -368,6 +378,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
         ui.horizontal_wrapped(|ui| {
             if ui
                 .checkbox(&mut app.config.launch.mfg_unlocker, tr("MFG Unlocker"))
+                .on_hover_text(crate::ui::quick_help::tip("MFG Unlocker"))
                 .changed()
             {
                 changed = true;
@@ -377,7 +388,11 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                 .launch
                 .fg_backend
                 .eq_ignore_ascii_case("streamline");
-            if ui.checkbox(&mut use_streamline, tr("Streamline FG")).changed() {
+            if ui
+                .checkbox(&mut use_streamline, tr("Streamline FG"))
+                .on_hover_text(crate::ui::quick_help::tip("Streamline FG"))
+                .changed()
+            {
                 app.config.launch.fg_backend = if use_streamline {
                     "streamline".to_string()
                 } else {
@@ -387,18 +402,21 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
             }
             if ui
                 .checkbox(&mut app.config.launch.d3d12_dred, tr("D3D12 DRED"))
+                .on_hover_text(crate::ui::quick_help::tip("D3D12 DRED"))
                 .changed()
             {
                 changed = true;
             }
             if ui
                 .checkbox(&mut app.config.launch.skip_intro_arg, tr("İntro Atla"))
+                .on_hover_text(crate::ui::quick_help::tip("İntro Atla"))
                 .changed()
             {
                 changed = true;
             }
             if ui
                 .checkbox(&mut app.config.launch.perf_overlay, tr("F9 Perf Panel"))
+                .on_hover_text(crate::ui::quick_help::tip("F9 Perf Panel"))
                 .changed()
             {
                 changed = true;
@@ -410,7 +428,7 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
                 .eq_ignore_ascii_case("victory.exe");
             if ui
                 .checkbox(&mut tr_host, tr("TR Yama (victory.exe)"))
-                .on_hover_text(tr("LARP_HOST_NAME=victory.exe ayarlar (winmm.dll Türkçe yama için)"))
+                .on_hover_text(crate::ui::quick_help::tip("TR Yama (victory.exe)"))
                 .changed()
             {
                 app.config.launch.host_name = if tr_host {

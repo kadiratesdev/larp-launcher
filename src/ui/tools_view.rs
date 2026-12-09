@@ -49,6 +49,11 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 }
                 let sel = app.tools_subtab == tab;
                 let btn = crate::theme::tab_button(ui, label, sel);
+                match tab {
+                    ToolsSubTab::SaveBackups => crate::ui::tour::mark(ui, "tools:saves", btn.rect),
+                    ToolsSubTab::LogViewer => crate::ui::tour::mark(ui, "tools:logs", btn.rect),
+                    _ => {}
+                }
                 if btn.clicked() {
                     app.tools_subtab = tab;
                     if tab == ToolsSubTab::ControlsIni && app.controls_ini_buffer.is_empty() {
@@ -128,13 +133,13 @@ fn show_utilities_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 .add_enabled(!neo, egui::Button::new(tr("nv-profile 2048 MB Uygula (12GB+ VRAM, Admin)")))
                 .clicked()
             {
-                app.run_nv_profile_admin(2048);
+                crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_nv_profile(2048));
             }
             if ui
                 .add_enabled(!neo, egui::Button::new(tr("nv-profile 1024 MB Uygula (8-10GB VRAM, Admin)")))
                 .clicked()
             {
-                app.run_nv_profile_admin(1024);
+                crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_nv_profile(1024));
             }
             if ui.add_enabled(!neo, egui::Button::new(tr("zip-logs Paketle"))).clicked() {
                 app.run_utility_command(&["zip-logs"]);
@@ -289,7 +294,8 @@ fn show_legacy_import_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 .on_hover_text(tr("Dosyaları silmez, sadece larp-archive klasörüne taşır."))
                 .clicked()
             {
-                app.import_all_legacy_backups(true);
+                let n = app.legacy_backups.len();
+                crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_legacy_move(n));
             }
         });
 
