@@ -1,6 +1,6 @@
 [package]
 name = "larp-launcher"
-version = "1.12.0"
+version = "1.13.0"
 edition = "2024"
 description = "Larp Launcher: live source builder, version archive and launcher for larpcity/larp"
 
@@ -8,9 +8,10 @@ description = "Larp Launcher: live source builder, version archive and launcher 
 eframe = { version = "0.31", default-features = true }
 egui = "0.31"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 chrono = { version = "0.4", features = ["serde"] }
-sha2 = "0.10"
+sha2 = { version = "0.10", features = ["compress"] }
+thiserror = "2"
 hex = "0.4"
 rfd = "0.15"
 ureq = { version = "2", features = ["json"] }
@@ -20,6 +21,7 @@ png = "0.18"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = "1"
 crc32fast = "1"
+tempfile = "3"
 sevenz-rust2 = { version = "0.20.2", default-features = false }
 
 [target."cfg(windows)".build-dependencies]

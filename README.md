@@ -33,6 +33,12 @@ This is not an official larp tool. It is an independent community launcher.
 
 **Switch project** in the title bar goes back to this screen. It stays off while the game, a build, or an install is running. Set `LARP_EDITION` to `larp` or `neo` if you want to skip the screen.
 
+**Save Editor** opens in its own workspace. Open a GTA VI `7952987A` profile from a folder or ZIP, or open a single `.viss` slot. Profile exports keep `saves` and `storage` together. For configured LarpCity and Neo profiles, **Save to game** updates the selected slot while the game is closed and keeps a `.viss` backup of the previous version. Other sources open as working copies you can export. Use **Reload from disk** to refresh the profile already open in the editor.
+
+The **Characters**, **World**, and **Money and inventory** tabs edit supported values in the launcher, including the relationship, both criminal profiles, ability meters, health, money and ammo. The save's story locks and known field limits are shown next to their values. **Save blocks** opens the indexed game data, including vehicles, outfits, statistics and progress, with JSON editing and import/export per block. Linked changes across game systems require corresponding data edits.
+
+The launcher reads and writes save files with its built-in Rust codec. Story edits use the local `game_scarlett_master.exe` from build 1.0.2.1 as a source of cipher data. The codec preserves compatibility with existing `.viss` archives and includes code adapted from [OpenRage](https://github.com/ragetools/openrage) under the [MIT license](src/save_editor/LICENSE-OpenRage.txt).
+
 ## Screenshots
 
 <p align="center">

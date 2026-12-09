@@ -33,6 +33,12 @@ Bu proje resmi bir larp aracı değildir; topluluk tarafından yazılmış bağ�
 
 Üst çubuktaki **Proje değiştir** bu ekrana döner. Oyun, derleme veya kurulum sürerken kapalıdır. Ekranı atlamak için `LARP_EDITION` değerini `larp` veya `neo` yapın.
 
+**Save Editör** kendi çalışma alanında açılır. GTA VI `7952987A` profilini klasörden veya ZIP dosyasından, tek bir kayıt yuvasını ise `.viss` arşivinden açabilirsiniz. Profil dışa aktarımı `saves` ve `storage` klasörlerini birlikte taşır. Yapılandırılmış LarpCity ve Neo profillerinde **Oyuna kaydet**, oyun kapalıyken seçili yuvayı günceller ve önceki sürümün `.viss` yedeğini alır. Diğer kaynaklardan açılan çalışma kopyalarını dışa aktarabilirsiniz. Açık profili yeniden okumak için **Diskten yenile** seçeneğini kullanın.
+
+**Karakterler**, **Dünya** ve **Para ve envanter** sekmelerinde ilişki, iki suç profili, yetenek göstergeleri, can, para ve cephane gibi desteklenen alanları launcher içinde düzenleyebilirsiniz. Hikâyenin koyduğu sınırlar ilgili değerin yanında görünür. **Kayıt blokları**, araç, kıyafet, istatistik ve ilerleme verilerini JSON olarak açar. Her blok ayrı düzenlenebilir, içe ve dışa aktarılabilir. Birden fazla oyun sistemine bağlı değişiklikler ilgili verilerin birlikte düzenlenmesini gerektirir.
+
+Launcher, yerleşik Rust kodlayıcısıyla kayıtları okur ve yazar. Hikâye düzenlemelerinde şifreleme verileri yerel 1.0.2.1 sürümünün `game_scarlett_master.exe` dosyasından okunur. Mevcut `.viss` arşivleri açılabilir. Kodlayıcının [OpenRage](https://github.com/ragetools/openrage) projesinden uyarlanan kısımları [MIT lisanslıdır](src/save_editor/LICENSE-OpenRage.txt).
+
 ## Ekran görüntüleri
 
 <p align="center">

@@ -1,18 +1,19 @@
-//! Startup screen: pick LarpCity or LarpCity Neo.
+//! Startup screen for the two projects and the standalone save editor.
 //!
 //! Width is taken once from the window and never from `available_width()` inside
 //! the scroll contents. Sizing cards from the live available width made the
 //! screen grow sideways every frame.
 
-use crate::app::LarpLauncherApp;
+use crate::app::{AppMode, LarpLauncherApp};
 use crate::edition::GameEdition;
 use crate::i18n::tr;
 use crate::theme::{self, body_font, bold_font, display_font, mono_font, pal};
 use crate::ui::short_path;
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-const HEADER_H: f32 = 244.0;
-const CARD_H: f32 = 316.0;
+const HEADER_H: f32 = 152.0;
+const CARD_H: f32 = 300.0;
+const SAVE_CARD_H: f32 = 76.0;
 const GAP: f32 = 18.0;
 
 struct Row {
@@ -36,7 +37,7 @@ fn row_for(view_w: f32) -> Row {
 fn block_height(view_w: f32) -> f32 {
     let row = row_for(view_w);
     let cards = if row.two_col { CARD_H } else { CARD_H * 2.0 + GAP };
-    HEADER_H + 12.0 + cards
+    HEADER_H + 12.0 + cards + GAP + SAVE_CARD_H
 }
 
 pub fn show_picker(app: &mut LarpLauncherApp, ctx: &egui::Context) {
@@ -46,7 +47,7 @@ pub fn show_picker(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             let bounds = ui.max_rect();
             let view_w = bounds.width().max(320.0);
             let body_h = block_height(view_w);
-            let fits = body_h + 48.0 <= bounds.height();
+            let fits = body_h + 44.0 <= bounds.height();
             // Leave a sliver so a vertical scrollbar cannot force a second, horizontal one.
             let content_w = if fits { view_w } else { (view_w - 12.0).max(300.0) };
 
@@ -91,6 +92,12 @@ pub fn show_picker(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                     if project_card(ui, app, GameEdition::Neo, neo) {
                         picked = Some(GameEdition::Neo);
                     }
+                    ui.add_space(GAP);
+                    let (save_slot, _) = ui.allocate_exact_size(Vec2::new(content_w, SAVE_CARD_H), Sense::hover());
+                    let save_card = Rect::from_center_size(save_slot.center(), Vec2::new(row.row_w, SAVE_CARD_H));
+                    if save_editor_card(ui, save_card) {
+                        app.mode = AppMode::SaveEditor;
+                    }
                     ui.add_space(24.0);
                     if let Some(ed) = picked {
                         app.enter_mode(ed, true);
@@ -119,19 +126,32 @@ fn paint_header(ui: &egui::Ui, rect: Rect) {
     painter.text(
         Pos2::new(cx, rect.top() + 138.0),
         Align2::CENTER_CENTER,
-        tr("Proje seçin"),
+        tr("Bir çalışma alanı seçin"),
         bold_font(14.0),
         pal::ACCENT,
     );
 
-    let blurb = tr("İki proje ayrı klasör, ayrı kaynak ve ayrı ayar kullanır. Biri diğerinin kurulumuna yazmaz.");
-    let wrap = (rect.width() - 80.0).clamp(240.0, 560.0);
-    let galley = painter.layout(blurb.to_string(), body_font(13.5), pal::TEXT_SECONDARY, wrap);
-    painter.galley(
-        Pos2::new(cx - galley.size().x * 0.5, rect.top() + 158.0),
-        galley,
-        pal::TEXT_SECONDARY,
-    );
+}
+
+fn save_editor_card(ui: &mut egui::Ui, rect: Rect) -> bool {
+    let response = ui.interact(rect, egui::Id::new("save_editor_card"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Save Editör")));
+    let active = response.hovered() || response.has_focus();
+    let painter = ui.painter();
+    let radius = CornerRadius::same(14);
+    painter.rect_filled(rect, radius, if active { pal::BG_CARD_HOVER } else { pal::BG_CARD });
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, if active { pal::SUCCESS } else { pal::BORDER_SUBTLE }), StrokeKind::Inside);
+    let icon = Rect::from_center_size(Pos2::new(rect.left() + 42.0, rect.center().y), Vec2::splat(44.0));
+    painter.rect_filled(icon, CornerRadius::same(10), pal::with_alpha(pal::SUCCESS, 28));
+    theme::paint_icon(painter, icon.center(), 20.0, theme::VectorIcon::Folder, pal::SUCCESS);
+    painter.text(Pos2::new(rect.left() + 78.0, rect.center().y - 12.0), Align2::LEFT_CENTER,
+        tr("Save Editör"), display_font(20.0), pal::TEXT_PRIMARY);
+    let subtitle = painter.layout(tr("Kayıtları içe aktar, düzenle ve dışa aktar.").to_string(),
+        body_font(12.5), pal::TEXT_SECONDARY, rect.width() - 122.0);
+    painter.galley(Pos2::new(rect.left() + 78.0, rect.center().y + 5.0), subtitle, pal::TEXT_SECONDARY);
+    painter.text(Pos2::new(rect.right() - 22.0, rect.center().y), Align2::RIGHT_CENTER,
+        "›", display_font(24.0), pal::SUCCESS);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn project_card(ui: &mut egui::Ui, app: &LarpLauncherApp, edition: GameEdition, rect: Rect) -> bool {
@@ -262,7 +282,7 @@ fn project_card(ui: &mut egui::Ui, app: &LarpLauncherApp, edition: GameEdition, 
         Align2::CENTER_CENTER,
         tr("Bu projeyle devam et"),
         bold_font(13.5),
-        Color32::WHITE,
+        theme::action_text(btn_fill),
     );
 
     if hot {

@@ -1,5 +1,6 @@
 pub mod build_view;
 pub mod picker;
+pub mod save_editor_view;
 pub mod dashboard;
 pub mod extras_ui;
 pub mod deps_ui;

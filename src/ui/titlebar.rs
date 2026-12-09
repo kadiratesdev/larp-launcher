@@ -2,7 +2,7 @@
 use crate::i18n::tr;
 #[allow(unused_imports)]
 use crate::tf;
-use crate::app::{LarpLauncherApp, NavTab};
+use crate::app::{AppMode, LarpLauncherApp, NavTab};
 use crate::theme::{self, body_font, bold_font, mono_font, pal};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
@@ -54,10 +54,10 @@ pub fn show_titlebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             );
             x += tw + 10.0;
 
-            let page = if app.mode.is_none() {
-                tr("Proje seçimi")
-            } else {
-                match app.active_tab {
+            let page = match app.mode {
+                AppMode::Picker => tr("Proje seçimi"),
+                AppMode::SaveEditor => tr("Save Editör"),
+                AppMode::Game => match app.active_tab {
                     NavTab::Dashboard => tr("Ana ekran"),
                     NavTab::Build => tr("Derleme"),
                     NavTab::Settings => tr("Parametreler"),
@@ -65,7 +65,7 @@ pub fn show_titlebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
                     NavTab::Tools => tr("Loglar ve araçlar"),
                     NavTab::Versions => tr("Sürümler"),
                     NavTab::LarpVersions => tr("Oyun sürümleri"),
-                }
+                },
             };
             ui.painter().text(
                 Pos2::new(x, bar.center().y),
@@ -109,16 +109,18 @@ pub fn show_titlebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             );
             rx -= vw + 12.0;
 
-            if app.mode.is_some() {
+            if app.mode != AppMode::Picker {
                 rx = mode_switch(app, ui, bar, rx);
             }
             rx = language_selector(app, ui, bar, rx);
-            update_chip(app, ui, bar, rx);
+            if app.mode != AppMode::SaveEditor {
+                update_chip(app, ui, bar, rx);
+            }
         });
 }
 
 fn mode_switch(app: &mut LarpLauncherApp, ui: &mut Ui, bar: Rect, rx: f32) -> f32 {
-    let label = tr("Proje değiştir");
+    let label = if app.mode == AppMode::SaveEditor { tr("Seçime dön") } else { tr("Proje değiştir") };
     let w = 118.0;
     let rect = Rect::from_min_size(Pos2::new(rx - w, bar.center().y - 12.0), Vec2::new(w, 24.0));
     let resp = ui.interact(rect, egui::Id::new("larp_mode_switch"), Sense::click());

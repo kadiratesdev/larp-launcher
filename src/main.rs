@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
 mod archive;
@@ -20,6 +20,7 @@ mod optiscaler;
 mod conflicts;
 mod larp_versions;
 mod saves;
+mod save_editor;
 mod crash;
 mod mod_profiles;
 mod discord;

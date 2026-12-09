@@ -64,10 +64,18 @@ pub struct ToastMessage {
     pub created_at: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AppMode {
+    Picker,
+    Game,
+    SaveEditor,
+}
+
 pub struct LarpLauncherApp {
     pub config: LauncherConfig,
-    /// `None` until the startup project screen is answered. The two projects never share this.
-    pub mode: Option<crate::edition::GameEdition>,
+    /// The game edition is held separately in the project configuration.
+    pub mode: AppMode,
+    pub save_editor: crate::ui::save_editor_view::SaveEditor,
     pub active_tab: NavTab,
     pub settings_subtab: SettingsSubTab,
     pub tools_subtab: ToolsSubTab,
@@ -194,7 +202,8 @@ impl LarpLauncherApp {
 
         let mut app = Self {
             config,
-            mode: None,
+            mode: AppMode::Picker,
+            save_editor: Default::default(),
             // Optional start tab for headless captures (LARP_START_TAB=build|settings|tools)
             active_tab: match std::env::var("LARP_START_TAB").unwrap_or_default().as_str() {
                 "build" => NavTab::Build,
@@ -322,7 +331,7 @@ impl LarpLauncherApp {
 
     /// Open one project. `reset_ui` returns to the home screen (a manual switch).
     pub fn enter_mode(&mut self, edition: crate::edition::GameEdition, reset_ui: bool) {
-        if self.mode.is_some()
+        if self.mode == AppMode::Game
             && (self.is_building() || self.is_game_running() || self.deps.running || self.tools.running)
         {
             self.push_toast(tr("Oyun, derleme veya kurulum sürerken proje değiştirilemez."), true);
@@ -339,7 +348,7 @@ impl LarpLauncherApp {
             }
         }
         let _ = self.config.save();
-        self.mode = Some(edition);
+        self.mode = AppMode::Game;
         if reset_ui {
             self.active_tab = NavTab::Dashboard;
             self.build_logs.clear();
@@ -378,7 +387,11 @@ impl LarpLauncherApp {
     }
 
     pub fn leave_mode(&mut self) {
-        if self.mode.is_none() {
+        if self.mode == AppMode::SaveEditor {
+            self.mode = AppMode::Picker;
+            return;
+        }
+        if self.mode == AppMode::Picker {
             return;
         }
         if self.is_building() || self.is_game_running() || self.deps.running || self.tools.running {
@@ -386,7 +399,7 @@ impl LarpLauncherApp {
             return;
         }
         let _ = self.config.save();
-        self.mode = None;
+        self.mode = AppMode::Picker;
     }
 
     pub fn push_toast(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -1344,6 +1357,7 @@ impl LarpLauncherApp {
 impl eframe::App for LarpLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_background_workers(ctx);
+        self.save_editor.poll();
 
         if !self.chrome_applied {
             self.chrome_applied = true;
@@ -1355,8 +1369,14 @@ impl eframe::App for LarpLauncherApp {
         // Custom title bar spans the full window width
         titlebar::show_titlebar(self, ctx);
 
-        if self.mode.is_none() {
-            crate::ui::picker::show_picker(self, ctx);
+        self.save_editor.handle_close(ctx);
+        if self.mode != AppMode::Game {
+            if self.mode == AppMode::SaveEditor {
+                crate::ui::save_editor_view::show(self, ctx);
+            } else {
+                crate::ui::picker::show_picker(self, ctx);
+            }
+            self.save_editor.show_confirmation(ctx);
             self.show_toast_overlay(ctx);
             self.paint_window_border(ctx);
             return;
@@ -1397,6 +1417,7 @@ impl eframe::App for LarpLauncherApp {
         // Pre-launch missing runtime components modal (Streamline / MFG / D3D12)
         crate::ui::deps_ui::show_missing_deps_modal(self, ctx);
         crate::ui::conflicts_ui::show_conflict_modal(self, ctx);
+        self.save_editor.show_confirmation(ctx);
 
         // Floating toast notifications
         self.show_toast_overlay(ctx);

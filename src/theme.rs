@@ -36,7 +36,7 @@ pub mod pal {
     pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(234, 235, 239); // #EAEBEF
     pub const TEXT_BODY: Color32 = Color32::from_rgb(206, 209, 216); // #CED1D8
     pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(155, 161, 174); // #9BA1AE
-    pub const TEXT_MUTED: Color32 = Color32::from_rgb(108, 114, 128); // #6C7280
+    pub const TEXT_MUTED: Color32 = Color32::from_rgb(137, 147, 164); // #8993A4
 
     // Brand accent: a single, slightly desaturated Vice pink
     pub const ACCENT: Color32 = Color32::from_rgb(232, 93, 159); // #E85D9F
@@ -224,18 +224,20 @@ pub fn install_fonts(ctx: &egui::Context) {
 }
 
 pub fn apply_theme(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Dark);
     let mut style = (*ctx.style()).clone();
     let mut visuals = Visuals::dark();
 
     visuals.panel_fill = pal::BG_DEEP;
     visuals.window_fill = pal::BG_RAISED;
     visuals.extreme_bg_color = pal::BG_INPUT;
-    visuals.faint_bg_color = pal::BG_CARD;
+    visuals.faint_bg_color = pal::lerp(pal::BG_CARD, pal::BG_CARD_HOVER, 0.36);
     visuals.code_bg_color = pal::BG_CONSOLE;
     visuals.override_text_color = None;
     visuals.hyperlink_color = pal::ACCENT_HOVER;
     visuals.warn_fg_color = pal::WARNING;
     visuals.error_fg_color = pal::DANGER;
+    visuals.text_cursor.stroke = Stroke::new(2.0, pal::ACCENT_HOVER);
 
     visuals.selection.bg_fill = pal::with_alpha(pal::ACCENT, 70);
     visuals.selection.stroke = Stroke::new(1.0, pal::TEXT_PRIMARY);
@@ -250,14 +252,14 @@ pub fn apply_theme(ctx: &egui::Context) {
 
     visuals.widgets.inactive.bg_fill = pal::BG_RAISED;
     visuals.widgets.inactive.weak_bg_fill = pal::BG_RAISED;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, pal::BORDER_SUBTLE);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, pal::BORDER_ACTIVE);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, pal::TEXT_PRIMARY);
     visuals.widgets.inactive.corner_radius = r;
     visuals.widgets.inactive.expansion = 0.0;
 
     visuals.widgets.hovered.bg_fill = pal::BG_CARD_HOVER;
     visuals.widgets.hovered.weak_bg_fill = pal::BG_CARD_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, pal::BORDER_ACTIVE);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, pal::lerp(pal::BORDER_ACTIVE, pal::TEXT_SECONDARY, 0.35));
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, pal::TEXT_PRIMARY);
     visuals.widgets.hovered.corner_radius = r;
     visuals.widgets.hovered.expansion = 0.0;
@@ -760,8 +762,10 @@ pub fn card<R>(
         .inner
 }
 
-fn is_light(c: Color32) -> bool {
-    (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) > 120.0
+pub fn action_text(fill: Color32) -> Color32 {
+    let rgba = egui::Rgba::from(fill);
+    let luminance = 0.2126 * rgba.r() + 0.7152 * rgba.g() + 0.0722 * rgba.b();
+    if luminance >= 0.179 { Color32::BLACK } else { Color32::WHITE }
 }
 
 /// Large solid action button (primary call-to-action).
@@ -781,7 +785,7 @@ pub fn primary_button(
     let (rect, response) = ui.allocate_exact_size(size, sense);
     let painter = ui.painter_at(rect.expand(1.0));
     let r = CornerRadius::same(radius::BUTTON);
-    let bright = is_light(fill) || fill == pal::ACCENT || fill == pal::DANGER;
+    let bright = action_text(fill) == Color32::BLACK;
 
     let bg = if !enabled {
         pal::BG_RAISED
@@ -809,15 +813,15 @@ pub fn primary_button(
         );
     }
 
-    let fg = if enabled { Color32::WHITE } else { pal::TEXT_MUTED };
+    let fg = if enabled { action_text(bg) } else { pal::TEXT_MUTED };
     let sub_col = if !enabled {
         pal::TEXT_MUTED
-    } else if bright {
-        pal::with_alpha(Color32::WHITE, 200)
+    } else if fg == Color32::BLACK {
+        fg
     } else {
         pal::TEXT_SECONDARY
     };
-    let ic = if enabled { icon_col } else { pal::TEXT_MUTED };
+    let ic = if !enabled { pal::TEXT_MUTED } else if icon_col == Color32::WHITE { fg } else { icon_col };
 
     paint_icon(&painter, Pos2::new(rect.left() + 26.0, rect.center().y), 18.0, icon, ic);
     let tx = rect.left() + 48.0;
@@ -913,7 +917,7 @@ pub fn tab_button(ui: &mut Ui, label: &str, selected: bool) -> Response {
     } else if response.hovered() {
         pal::TEXT_BODY
     } else {
-        pal::TEXT_MUTED
+        pal::TEXT_SECONDARY
     };
     if response.hovered() && !selected {
         ui.painter().rect_filled(
