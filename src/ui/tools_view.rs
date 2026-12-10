@@ -84,7 +84,7 @@ pub fn show_tools_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                             .color(pal::TEXT_SECONDARY),
                     );
                 } else {
-                    crate::ui::patch_card::show_patch_card(app, ui);
+                    crate::ui::tr_yama_card::card_ui(app, ui);
                 }
             }
             ToolsSubTab::LegacyImport => show_legacy_import_tab(app, ui),

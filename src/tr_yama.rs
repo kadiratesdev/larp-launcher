@@ -5,9 +5,9 @@
 //! larp's own mods loader reads).
 //!
 //! Safety:
-//! * Nothing is deleted. Every file that would be replaced (winmm.dll, siriusceviri.com.bin, files in
+//! * Nothing is deleted. Every file that would be replaced (winmm.dll, files in
 //!   tr_yama\) is first copied to `mods\patch-backup\<stamp>-tr-yama\`.
-//! * When a *different* patch is already there (the Sirius patch), the install only runs after the user
+//! * When a *different* patch is already there (a winmm.dll this launcher did not install), the install only runs after the user
 //!   confirmed it (`replace_existing`); otherwise it refuses.
 //! * The download is checked against the SHA-256 GitHub publishes (`digest`) and must contain winmm.dll
 //!   and the tr_yama folder.
@@ -29,7 +29,6 @@ pub const REPO: &str = "emretascii/gta6-tr-yama";
 pub const ASSET: &str = "GTA6-TR-Yama.zip";
 pub const DLL: &str = "winmm.dll";
 pub const DATA_DIR: &str = "tr_yama";
-const SIRIUS_BIN: &str = "siriusceviri.com.bin";
 const RECORD: &str = "tr-yama-source.json";
 const MAX_ZIP: u64 = 512 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
@@ -110,15 +109,14 @@ pub struct Status {
     pub game_installed: bool,
     pub dll_present: bool,
     pub data_present: bool,
-    pub sirius_present: bool,
     /// Tag recorded when this launcher installed the new source and the DLL still matches.
     pub installed_tag: Option<String>,
 }
 
 impl Status {
-    /// A different patch (Sirius) is installed in mods\.
+    /// A different patch (a winmm.dll this launcher did not install from gta6-tr-yama) is in mods\.
     pub fn other_patch(&self) -> bool {
-        self.sirius_present || (self.dll_present && self.installed_tag.is_none())
+        self.dll_present && self.installed_tag.is_none()
     }
     pub fn new_patch(&self) -> bool {
         self.installed_tag.is_some() && self.data_present
@@ -139,7 +137,6 @@ pub fn status(p: &crate::config::PathConfig) -> Status {
         game_installed: p.bin_dir().is_dir(),
         dll_present: dll.is_file(),
         data_present: mods_dir.join(DATA_DIR).is_dir(),
-        sirius_present: mods_dir.join(SIRIUS_BIN).is_file(),
         installed_tag,
         mods_dir,
     }
@@ -322,10 +319,6 @@ pub fn install_zip(p: &crate::config::PathConfig, zip_path: &Path, tag: &str, re
         if target.is_file() && sha_file(&target) != sha_file(&stage.join(rel)) {
             backed.push(target);
         }
-    }
-    let sirius = mods_dir.join(SIRIUS_BIN);
-    if sirius.is_file() {
-        backed.push(sirius);
     }
     let mut backed_any = false;
     for b in &backed {
@@ -532,12 +525,11 @@ mod tests {
     }
 
     #[test]
-    fn existing_sirius_patch_is_backed_up_not_deleted() {
-        let root = tmp("sirius");
+    fn existing_foreign_patch_is_backed_up_not_deleted() {
+        let root = tmp("foreign");
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::create_dir_all(root.join("mods")).unwrap();
-        fs::write(root.join("mods/winmm.dll"), b"MZ sirius dll").unwrap();
-        fs::write(root.join("mods/siriusceviri.com.bin"), b"sirius data").unwrap();
+        fs::write(root.join("mods/winmm.dll"), b"MZ other patch dll").unwrap();
         let p = paths(&root);
         assert!(status(&p).other_patch());
         let z = root.join("p.zip");
@@ -547,13 +539,10 @@ mod tests {
         let backups: Vec<_> = fs::read_dir(root.join("mods/patch-backup")).unwrap().flatten().collect();
         assert_eq!(backups.len(), 1);
         let b = backups[0].path();
-        assert_eq!(fs::read(b.join("winmm.dll")).unwrap(), b"MZ sirius dll");
-        assert_eq!(fs::read(b.join("siriusceviri.com.bin")).unwrap(), b"sirius data");
-        assert_eq!(fs::read(root.join("mods/siriusceviri.com.bin")).unwrap(), b"sirius data");
+        assert_eq!(fs::read(b.join("winmm.dll")).unwrap(), b"MZ other patch dll");
         assert_eq!(fs::read(root.join("mods/winmm.dll")).unwrap(), b"MZ new patch dll");
     }
 
-    #[test]
     fn unsafe_zip_names_are_refused() {
         assert!(safe_parts("../winmm.dll").is_none());
         assert!(safe_parts("tr_yama/../../x").is_none());

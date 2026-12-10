@@ -13,7 +13,7 @@
 //!
 //! Switching only ever writes `bin\<game exe>` (same name, atomic swap), `bin\shader-replace\`
 //! and `versions\`. It never reads, moves or deletes `data\` (settings, saves), `mods\`
-//! (Turkish patch winmm.dll / siriusceviri.com.bin, OptiScaler, trainer), `cache\`,
+//! (Turkish patch, OptiScaler, trainer), `cache\`,
 //! `bin\winmm.dll`, other `bin\` runtime folders or the launcher config. Before `bin\<exe>` is
 //! replaced it is copied into the build archive (SHA-256 de-duplicated) and, when it is not a
 //! stored release, into the source slot, so a switch is always reversible.
@@ -800,7 +800,6 @@ mod tests {
             (root.join("data/7952987A/saves/slot0.sav"), b"SAVE".to_vec()),
             (root.join("data/7952987A/settings.ini"), b"frame_generation = 2x\n".to_vec()),
             (root.join("mods/winmm.dll"), b"TR-PATCH".to_vec()),
-            (root.join("mods/siriusceviri.com.bin"), b"TR-DATA".to_vec()),
             (root.join("mods/optiscaler.dll"), b"OPTI".to_vec()),
             (root.join("mods/OptiScaler.ini"), b"[FrameGen]\nEnabled=true\n".to_vec()),
             (root.join("cache/pipeline.bin"), b"PIPE".to_vec()),

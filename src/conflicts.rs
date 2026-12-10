@@ -26,6 +26,9 @@ pub struct Facts {
     pub optiscaler_active: bool,
     /// OptiScaler frame generation is on: `[FrameGen] Enabled=true` and `FGOutput` is not `nofg`.
     pub optiscaler_fg: bool,
+    /// OptiScaler's frame generation output is XeFG (the XeMFG bundle's profile). MFG Unlocker
+    /// then drives that same XeFG, so MFG Unlocker + OptiScaler is the intended pair, not two generators.
+    pub optiscaler_xefg: bool,
     /// Text of OptiScaler's FG setting for messages, e.g. "Upscaler -> FSRFG".
     pub optiscaler_fg_text: String,
     /// Other OptiScaler copies that load as a proxy (`bin\dxgi.dll` ...).
@@ -84,6 +87,7 @@ pub fn gather(cfg: &LauncherConfig) -> Facts {
             // Nukems input forces Nukems output in OptiScaler.
             let nukems = input.eq_ignore_ascii_case("nukems");
             f.optiscaler_fg = enabled == Some(true) && (out_on || nukems);
+            f.optiscaler_xefg = output.eq_ignore_ascii_case("xefg") && !nukems;
             f.optiscaler_fg_text = format!("{input} -> {output}");
         }
     }
@@ -152,7 +156,7 @@ pub const RULES: &[Rule] = &[
         severity: Severity::Block,
         message: "OptiScaler kare üretimi (OptiFG) ile MFG Unlocker birlikte açık: iki kare üretimi üst üste biner. Birini kapatın.",
         fixes: &[(Fix::MfgOff, "MFG Unlocker'ı kapat"), (Fix::OptiScalerDisable, "OptiScaler'ı devre dışı bırak")],
-        detect: |f| f.optiscaler_active && f.optiscaler_fg && f.mfg_unlocker,
+        detect: |f| f.optiscaler_active && f.optiscaler_fg && f.mfg_unlocker && !f.optiscaler_xefg,
     },
     Rule {
         id: "two_optiscaler",
@@ -275,6 +279,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(ids(&f), vec!["optifg_vs_mfg", "two_optiscaler"]);
+    }
+
+    #[test]
+    fn xefg_output_with_mfg_unlocker_is_the_xemfg_pair_not_a_conflict() {
+        let f = Facts {
+            optiscaler_active: true,
+            optiscaler_fg: true,
+            optiscaler_xefg: true,
+            mfg_unlocker: true,
+            ..Default::default()
+        };
+        assert!(ids(&f).is_empty());
+        let other = Facts { optiscaler_xefg: false, ..f };
+        assert_eq!(ids(&other), vec!["optifg_vs_mfg"]);
     }
 
     #[test]

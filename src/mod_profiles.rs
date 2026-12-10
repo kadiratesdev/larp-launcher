@@ -141,7 +141,6 @@ mod tests {
         let p = paths(&root);
         fs::write(root.join("mods").join("a.asi"), "a").unwrap();
         fs::write(root.join("mods").join("winmm.dll"), "patch").unwrap();
-        fs::write(root.join("mods").join("siriusceviri.com.bin"), "bin").unwrap();
         fs::write(root.join("mods").join("disabled").join("b.dll"), "b").unwrap();
         fs::write(root.join("bin").join("winmm.dll"), "bin-patch").unwrap();
 
@@ -161,7 +160,6 @@ mod tests {
         assert!(root.join("mods").join("disabled").join("a.asi").is_file());
         assert!(root.join("mods").join("disabled").join("winmm.dll").is_file());
         // Data files and bin\ untouched.
-        assert!(root.join("mods").join("siriusceviri.com.bin").is_file());
         assert_eq!(fs::read_to_string(root.join("bin").join("winmm.dll")).unwrap(), "bin-patch");
 
         // Back again.

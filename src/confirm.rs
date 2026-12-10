@@ -38,6 +38,13 @@ impl ModKind {
     }
 }
 
+/// XeMFG bundle card (install or update = Install; Uninstall puts the originals back).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum XeOp {
+    Install,
+    Uninstall,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModOp {
     Install,
@@ -81,9 +88,13 @@ pub enum ConfirmAction {
     ToggleMod { name: String, enable: bool },
     /// Trainer / Kerosene / OptiScaler install, enable, disable.
     ModTool { kind: ModKind, op: ModOp },
-    MigratePatch,
-    /// Turkish patch from emretascii/gta6-tr-yama into the active project's mods\. `replace_existing`: a different (Sirius) patch is there.
+    /// XeMFG bundle (eziogg): install / update / repair or uninstall. approved = the archive
+    /// digest the user was shown when the release is not on the launcher's reviewed list.
+    XeMfg { op: XeOp, approved: Option<String> },
+    /// Turkish patch from emretascii/gta6-tr-yama into the active project's mods\. `replace_existing`: a different Turkish patch is there.
     InstallTrYama { replace_existing: bool },
+    /// Common mod actions: disable / enable / remove (remove moves files to mods\patch-backup). `file` = a plain "Kurulu modlar" file.
+    ManageMod { ready: Option<crate::mod_manage::ReadyMod>, file: Option<(String, bool)>, op: ManageOp },
     /// Copy the LarpCity saves into an empty Larp-Ayran saves folder.
     ImportAyranSaves,
     /// Copy a shader / pipeline cache (source = its cache folder) into Larp-Ayran; replace = move Ayran's own to cache-backup first.
@@ -376,6 +387,41 @@ pub fn request_for_toggle_mod(name: String, enable: bool) -> ConfirmRequest {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManageOp {
+    Disable,
+    Enable,
+    Remove,
+}
+
+pub fn request_for_manage(ready: Option<crate::mod_manage::ReadyMod>, file: Option<(String, bool)>, op: ManageOp) -> ConfirmRequest {
+    let name = match (&ready, &file) {
+        (Some(m), _) => m.label().to_string(),
+        (None, Some((f, _))) => f.clone(),
+        (None, None) => String::new(),
+    };
+    let (title, body, label) = match op {
+        ManageOp::Disable => (
+            tf!("{0} devre dışı bırakılsın mı?", name),
+            tr("Modun yüklenebilir dosyaları mods\\\\disabled\\\\ klasörüne taşınır; oyun onları artık yüklemez. Hiçbir dosya silinmez, Etkinleştir ile geri gelir.").to_string(),
+            tr("Devre dışı bırak"),
+        ),
+        ManageOp::Enable => (
+            tf!("{0} etkinleştirilsin mi?", name),
+            tr("Modun dosyaları eski yerine geri taşınır ve oyun açılışında yeniden yüklenir.").to_string(),
+            tr("Etkinleştir"),
+        ),
+        ManageOp::Remove => (
+            tf!("{0} kaldırılsın mı?", name),
+            tr("Modun dosyaları mods\\\\patch-backup\\\\<tarih>-<mod>-removed\\\\ klasörüne taşınır. Hiçbir dosya silinmez; kayıtlar ve shader önbelleği etkilenmez.").to_string(),
+            tr("Kaldır"),
+        ),
+    };
+    ConfirmRequest::new(ConfirmAction::ManageMod { ready, file, op }, title, body)
+        .skippable(SKIP_MOD_CHANGE)
+        .confirm_label(label)
+}
+
 pub fn request_for_mod_tool(kind: ModKind, op: ModOp, size: Option<String>) -> ConfirmRequest {
     let k = kind.label();
     let (title, body, label) = match op {
@@ -404,20 +450,50 @@ pub fn request_for_mod_tool(kind: ModKind, op: ModOp, size: Option<String>) -> C
     req
 }
 
-pub fn request_for_migrate_patch() -> ConfirmRequest {
-    ConfirmRequest::new(
-        ConfirmAction::MigratePatch,
-        tr("Türkçe yama mods\\ içine taşınsın mı?"),
-        tr("bin\\ içindeki Türkçe yama dosyaları mods\\ içine taşınır. Yama orada çalışmaya devam eder."),
-    )
-    .skippable(SKIP_MOD_CHANGE)
-    .confirm_label(tr("Taşı"))
+pub fn request_for_xemfg(op: XeOp, rel: Option<&crate::xemfg::Release>, installed: bool) -> ConfirmRequest {
+    match op {
+        XeOp::Uninstall => ConfirmRequest::new(
+            ConfirmAction::XeMfg { op, approved: None },
+            tr("XeMFG kaldırılsın mı?"),
+            tr("Pakette eklenen dosyalar mods\\xemfg\\removed\\ içine taşınır (silinmez); değiştirilen dosyalar yedekten geri konur, OptiScaler.ini ayarları eski değerlerine döner. Siz değiştirdiğiniz dosyalara dokunulmaz. Türkçe yama, kayıtlar ve shader önbelleği etkilenmez."),
+        )
+        .skippable(SKIP_MOD_CHANGE)
+        .confirm_label(tr("Kaldır")),
+        XeOp::Install => {
+            let tag = rel.map(|r| r.tag.clone()).unwrap_or_default();
+            let size = rel.filter(|r| r.size > 0).map(|r| crate::archive::format_bytes(r.size));
+            let reviewed = rel.is_some_and(|r| r.reviewed());
+            let approved = rel.and_then(|r| r.sha256.clone());
+            let action = ConfirmAction::XeMfg { op, approved };
+            let mut req = if reviewed {
+                ConfirmRequest::new(
+                    action,
+                    if installed { tf!("XeMFG güncellensin / onarılsın mı? ({0})", tag) } else { tf!("XeMFG kurulsun mu? ({0})", tag) },
+                    tr("Paket eziogg/XeMFG-on-larp GitHub sürümünden indirilir ve SHA-256 ile doğrulanır. OptiScaler mods\\optiscaler.dll olarak, MFG Unlocker mods\\mfg\\ altına, ayar dosyaları bin\\ altına konur; OptiScaler.ini XeMFG profiline alınır. Değişen her dosya mods\\xemfg\\backup\\ içine yedeklenir; Kaldır hepsini geri alır. Türkçe yama, kayıtlar ve shader önbelleği değişmez."),
+                )
+                .skippable(SKIP_MOD_CHANGE)
+                .confirm_label(if installed { tr("Güncelle / onar") } else { tr("Kur") })
+            } else {
+                ConfirmRequest::new(
+                    action,
+                    tf!("İncelenmemiş XeMFG sürümü kurulsun mu? ({0})", tag),
+                    tr("Bu sürümün dosyaları launcher tarafından incelenmedi (launcher yalnızca incelediği sürümün özetini tanır). Kurarsanız, yazarın GitHub'ında yayımladığı bilinmeyen DLL'ler oyun klasörüne girer. Yedekler alınır ve Kaldır geri alır; yine de yalnızca yazara güveniyorsanız devam edin."),
+                )
+                .danger()
+                .confirm_label(tr("Yine de kur"))
+            };
+            if let Some(s) = size {
+                req = req.estimate(tf!("İndirme: {0}", s));
+            }
+            req
+        }
+    }
 }
 
 pub fn request_for_tr_yama(tag: &str, replace_existing: bool, edition_label: &str) -> ConfirmRequest {
     let body = if replace_existing {
         tf!(
-            "{0} projesinin mods\\ klasöründe başka bir Türkçe yama (Sirius) var. Önce mevcut winmm.dll ve siriusceviri.com.bin dosyaları mods\\patch-backup\\ içine kopyalanır (yedek), sonra yeni yama (winmm.dll + tr_yama\\) mods\\ içine yazılır. Hiçbir dosya silinmez.",
+            "{0} projesinin mods\\ klasöründe başka bir Türkçe yama var. Önce mevcut yama dosyaları mods\\patch-backup\\ içine kopyalanır (yedek), sonra yeni yama (winmm.dll + tr_yama\\) mods\\ içine yazılır. Hiçbir dosya silinmez.",
             edition_label
         )
     } else {
@@ -623,15 +699,9 @@ pub fn execute(app: &mut LarpLauncherApp, ctx: &egui::Context, action: ConfirmAc
         }
         ConfirmAction::ToggleMod { name, enable } => crate::ui::mods_view::toggle_mod(app, &name, enable),
         ConfirmAction::ModTool { kind, op } => crate::ui::mods_view::run_mod_tool(app, kind, op),
-        ConfirmAction::MigratePatch => {
-            app.mods.confirm_migrate = false;
-            if crate::patch::process_running(&app.config.paths.active_exe_name) {
-                app.push_toast(tr("Oyun çalışıyor; önce kapatın."), true);
-            } else {
-                app.mods.start_migrate(app.config.paths.clone());
-            }
-        }
+        ConfirmAction::XeMfg { op, approved } => crate::ui::mods_view::run_xemfg(app, op, approved),
         ConfirmAction::InstallTrYama { replace_existing } => crate::ui::tr_yama_card::start_install(app, replace_existing),
+        ConfirmAction::ManageMod { ready, file, op } => crate::ui::mods_view::run_manage(app, ready, file, op),
         ConfirmAction::ImportAyranSaves => crate::project_import::start_import(app, crate::project_import::What::Saves, None, false),
         ConfirmAction::ImportAyranCache { source, replace } => {
             crate::project_import::start_import(app, crate::project_import::What::Cache, Some(source), replace)

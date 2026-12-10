@@ -134,6 +134,8 @@ fn dir_picker_row(
     value: &mut String,
     hint: &str,
     valid: Option<bool>,
+    view: super::ViewTarget,
+    views: &mut Vec<super::ViewTarget>,
 ) -> bool {
     let mut changed = false;
     ui.label(label);
@@ -153,6 +155,9 @@ fn dir_picker_row(
                 *value = dir.to_string_lossy().to_string();
                 changed = true;
             }
+        }
+        if super::view_button(ui) {
+            views.push(view);
         }
         if let Some(ok) = valid {
             status_pill(
@@ -248,6 +253,31 @@ fn show_launcher_card(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
 
 fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
     let mut changed = false;
+    let mut views: Vec<super::ViewTarget> = Vec::new();
+    let v_larp = super::ViewTarget::Folder(app.config.paths.larp_path());
+    let v_game = if app.config.paths.game_dir.trim().is_empty() {
+        super::ViewTarget::Unset
+    } else {
+        super::ViewTarget::Folder(std::path::PathBuf::from(app.config.paths.game_dir.trim()))
+    };
+    let v_archive = super::ViewTarget::Folder(app.config.paths.resolved_archive_dir());
+    let v_source = if app.config.paths.source_dir.trim().is_empty() {
+        super::ViewTarget::Unset
+    } else {
+        super::ViewTarget::Folder(app.config.paths.source_path())
+    };
+    let v_cache = super::ViewTarget::Folder(app.config.paths.resolved_cache_dir());
+    let v_pipeline = if app.config.paths.pipeline_cache_dir.trim().is_empty() {
+        super::ViewTarget::Unset
+    } else {
+        super::ViewTarget::Folder(std::path::PathBuf::from(app.config.paths.pipeline_cache_dir.trim()))
+    };
+    let v_data = super::ViewTarget::Folder(app.config.paths.resolved_data_dir());
+    let v_streamline = super::ViewTarget::Folder(app.config.paths.resolved_streamline_dir());
+    let v_dlss = super::ViewTarget::Folder(app.config.paths.resolved_dlss_dir());
+    let v_fsr = super::ViewTarget::Folder(app.config.paths.resolved_fsr_dir());
+    let v_shader = super::ViewTarget::Folder(app.config.paths.resolved_shader_replace_dir());
+    let v_log = super::ViewTarget::Select(app.config.paths.resolved_log_file());
     changed |= show_launcher_card(app, ui);
 
     card(ui, Some(pal::PINK), |ui| {
@@ -285,6 +315,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.larp_dir,
                     &tf!("Örn: {0}", r"%LOCALAPPDATA%\CNF-Larp"),
                     Some(larp_ok),
+                    v_larp.clone(),
+                    &mut views,
                 );
                 changed |= dir_picker_row(
                     ui,
@@ -292,6 +324,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.game_dir,
                     &tf!("Örn: {0}", r"F:\PROJE\GTA6.Xbox.v1.0.2.1"),
                     Some(game_ok),
+                    v_game.clone(),
+                    &mut views,
                 );
 
                 ui.label(tr("Sabit Aktif Exe Adı:"));
@@ -334,6 +368,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.archive_dir,
                     tr("Boş = <Larp>\\bin\\larp-archive"),
                     None,
+                    v_archive.clone(),
+                    &mut views,
                 );
                 if !app.config.edition.is_release_only() {
                     changed |= dir_picker_row(
@@ -342,6 +378,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                         &mut app.config.paths.source_dir,
                         &tf!("Örn: {0}", r"%LOCALAPPDATA%\Larp-Launcher\repo"),
                         None,
+                        v_source.clone(),
+                        &mut views,
                     );
                 }
 
@@ -364,6 +402,9 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                             .color(pal::TEXT_MUTED),
                     )
                     .on_hover_text(full);
+                    if super::view_button(ui) {
+                        views.push(v_log.clone());
+                    }
                 });
                 ui.end_row();
             });
@@ -389,6 +430,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.cache_dir,
                     tr("Varsayılan: <Larp>\\cache"),
                     None,
+                    v_cache.clone(),
+                    &mut views,
                 );
                 changed |= dir_picker_row(
                     ui,
@@ -396,6 +439,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.pipeline_cache_dir,
                     tr("İsteğe bağlı ayrı NVMe disk yolu"),
                     None,
+                    v_pipeline.clone(),
+                    &mut views,
                 );
                 changed |= dir_picker_row(
                     ui,
@@ -403,6 +448,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.data_dir,
                     tr("Varsayılan: <Larp>\\data"),
                     None,
+                    v_data.clone(),
+                    &mut views,
                 );
                 changed |= dir_picker_row(
                     ui,
@@ -410,6 +457,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.streamline_dir,
                     tr("Varsayılan: <Larp>\\bin\\streamline"),
                     None,
+                    v_streamline.clone(),
+                    &mut views,
                 );
                 changed |= dir_picker_row(
                     ui,
@@ -417,6 +466,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.dlss_dir,
                     tr("Varsayılan: <Larp>\\bin\\dlss"),
                     None,
+                    v_dlss.clone(),
+                    &mut views,
                 );
                 changed |= dir_picker_row(
                     ui,
@@ -424,6 +475,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.fsr_dir,
                     tr("Varsayılan: <Larp>\\bin\\fsr"),
                     None,
+                    v_fsr.clone(),
+                    &mut views,
                 );
                 changed |= dir_picker_row(
                     ui,
@@ -431,6 +484,8 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     &mut app.config.paths.shader_replace_dir,
                     tr("Varsayılan: <Larp>\\bin\\shader-replace (0 = kapatır)"),
                     None,
+                    v_shader.clone(),
+                    &mut views,
                 );
 
                 ui.label("LARP_CONTROLS_INI:");
@@ -461,6 +516,10 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
 
     if changed {
         app.refresh_archive_state();
+    }
+    for v in &views {
+        let (msg, is_err) = super::open_view_target(v);
+        app.push_toast(msg, is_err);
     }
     changed
 }
@@ -844,7 +903,27 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
     }
 
     ui.add_space(10.0);
-    crate::ui::patch_card::show_patch_card(app, ui);
+    card(ui, Some(pal::PINK), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(tr("Türkçe yama (gta6-tr-yama)"))
+                    .font(bold_font(14.5))
+                    .color(pal::TEXT_PRIMARY),
+            );
+            if ui.button(tr("Modlar sayfasına git")).clicked() {
+                app.active_tab = crate::app::NavTab::Mods;
+            }
+        });
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(tr("Türkçe yama Modlar sayfasındaki Hazır modlar listesinden kurulur, güncellenir ve yönetilir."))
+                    .font(body_font(11.5))
+                    .color(pal::TEXT_SECONDARY),
+            )
+            .wrap(),
+        );
+    });
     ui.add_space(10.0);
     let l = &mut app.config.launch;
 

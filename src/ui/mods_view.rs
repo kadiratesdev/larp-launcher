@@ -1,10 +1,10 @@
 //! "Modlar" page: the `<larp>\mods\` folder that larp loads by itself, plus the ready-made mods
 //! the launcher installs there (Turkish patch, MFG Unlocker).
 
-use crate::app::{LarpLauncherApp, NavTab, ToolsSubTab};
+use crate::app::LarpLauncherApp;
 use crate::archive::format_bytes;
 use crate::i18n::tr;
-use crate::mods::{self, ModKind};
+use crate::mods;
 use crate::tf;
 use crate::theme::{VectorIcon, body_font, bold_font, card, display_font, mono_font, pal, secondary_button, status_pill};
 use egui::{ScrollArea, Ui, Vec2};
@@ -27,10 +27,11 @@ enum Action {
     OpenFolder,
     Refresh,
     ToggleNoMods(bool),
-    OpenPatchCard,
-    Migrate,
-    ConfirmMigrate,
     InstallMfg,
+    Manage(crate::mod_manage::ReadyMod, crate::confirm::ManageOp),
+    ViewReady(crate::mod_manage::ReadyMod),
+    FileRemove(String, bool),
+    FileView(String, bool),
 }
 
 pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
@@ -55,7 +56,7 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
     let report = app.mods.report.clone().unwrap_or_default();
     let blocked = app.is_game_running() || app.is_building();
-    let can_write = !blocked && !app.mods.busy && !app.patch.busy;
+    let can_write = !blocked && !app.mods.busy;
     let mut actions: Vec<Action> = Vec::new();
 
     ui.scope(|ui| {
@@ -130,9 +131,6 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
             crate::ui::extras_ui::mod_profiles_card(app, ui);
 
-            crate::ui::tr_yama_card::card_ui(app, ui);
-            ui.add_space(10.0);
-            ui.add_space(10.0);
 
             // 2. Installed mods
             card(ui, None, |ui| {
@@ -157,16 +155,19 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         ui.label(egui::RichText::new(m.kind.label()).font(body_font(11.5)).color(pal::TEXT_SECONDARY));
                         ui.label(egui::RichText::new(format_bytes(m.size)).font(body_font(11.0)).color(pal::TEXT_MUTED));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let label = if m.enabled { tr("Devre dışı bırak") } else { tr("Etkinleştir") };
-                            if ui.add_enabled(can_write, egui::Button::new(label)).clicked() {
-                                actions.push(Action::Toggle(m.file_name.clone(), !m.enabled));
-                            }
                             if m.enabled {
                                 status_pill(ui, tr("Aktif"), pal::MINT);
                             } else {
                                 status_pill(ui, tr("Devre dışı"), pal::TEXT_SECONDARY);
                             }
                         });
+                        let row = super::mod_action_row::file_row(m.enabled, can_write);
+                        match super::mod_action_row::action_row(ui, &row) {
+                            Some(super::mod_action_row::RowHit::Toggle) => actions.push(Action::Toggle(m.file_name.clone(), !m.enabled)),
+                            Some(super::mod_action_row::RowHit::Remove) => actions.push(Action::FileRemove(m.file_name.clone(), m.enabled)),
+                            Some(super::mod_action_row::RowHit::View) => actions.push(Action::FileView(m.file_name.clone(), m.enabled)),
+                            _ => {}
+                        }
                     });
                 }
                 if !report.data_files.is_empty() {
@@ -185,60 +186,15 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
             ui.add_space(10.0);
 
-            // 3. Ready-made mods the launcher installs into mods\
-            card(ui, None, |ui| {
-                title(ui, tr("Hazır modlar"));
-                ui.add_space(6.0);
+            // 3. Ready-made mods the launcher installs into mods\ (one card each, same style)
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(tr("Hazır modlar")).font(display_font(17.0)).color(pal::TEXT_PRIMARY));
+            ui.add_space(8.0);
 
-                // Turkish patch
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(ModKind::TurkishPatch.label()).font(bold_font(13.0)).color(pal::TEXT_PRIMARY));
-                    if report.patch_in_mods {
-                        status_pill(ui, tr("mods\\ içinde"), pal::MINT);
-                    } else if report.patch_in_bin {
-                        status_pill(ui, tr("bin\\ içinde (eski konum)"), pal::GOLD);
-                    } else {
-                        status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
-                    }
-                });
-                muted(ui, tr("Yeni kurulumlar mods\\ içine yapılır (winmm.dll + siriusceviri.com.bin). bin\\ içindeki mevcut kurulum olduğu yerde çalışmaya devam eder."));
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(tr("Türkçe yama kartını aç")).clicked() {
-                        actions.push(Action::OpenPatchCard);
-                    }
-                    if report.patch_in_bin && !report.patch_in_mods {
-                        let label = if app.mods.confirm_migrate { tr("Eminim, taşı") } else { tr("bin\\ içindeki yamayı mods\\ içine taşı") };
-                        if ui.add_enabled(can_write, egui::Button::new(label)).clicked() {
-                            actions.push(if app.mods.confirm_migrate { Action::ConfirmMigrate } else { Action::Migrate });
-                        }
-                    }
-                });
-                if app.mods.confirm_migrate {
-                    muted(ui, tr("Dosyalar önce mods\\ içine kopyalanıp doğrulanır, sonra bin\\ içindeki asılları bin\\patch-backup\\<tarih>-mods\\ klasörüne taşınır (silinmez)."));
-                }
+            crate::ui::tr_yama_card::card_ui(app, ui);
 
-                ui.add_space(10.0);
-
-                // MFG Unlocker
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("MFG Unlocker").font(bold_font(13.0)).color(pal::TEXT_PRIMARY));
-                    if report.mfg_native.is_some() {
-                        status_pill(ui, tr("bin\\mfg içinde (larp kendisi bulur)"), pal::MINT);
-                    } else if report.mfg.is_some() {
-                        status_pill(ui, tr("mods\\mfg içinde"), pal::MINT);
-                    } else {
-                        status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
-                    }
-                });
-                muted(ui, tr("Yeni kurulumlar mods\\mfg\\winmm.dll olur; launcher MFG Unlocker açıkken bu yolu LARP_MFG_UNLOCKER_DLL ile oyuna verir, böylece larp onu D3D12'den önce yükler. bin\\mfg içinde varsa o güncellenir, ikinci kopya kurulmaz."));
-                let can_mfg = can_write && !app.deps.running && report.mfg.is_none() && report.mfg_native.is_none();
-                if ui.add_enabled(can_mfg, egui::Button::new(tr("MFG Unlocker'ı kur"))).clicked() {
-                    actions.push(Action::InstallMfg);
-                }
-                if report.mfg.is_some() && report.mfg_native.is_none() && !app.config.launch.mfg_unlocker {
-                    muted(ui, tr("MFG Unlocker kapalı (Parametreler > Görüntü ve MFG); açılmadıkça yüklenmez."));
-                }
-            });
+            ui.add_space(10.0);
+            mfg_card(&report, app, ui, can_write, &mut actions);
 
             ui.add_space(10.0);
             trainer_card(app, ui);
@@ -248,6 +204,9 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
 
             ui.add_space(10.0);
             optiscaler_card(app, ui);
+
+            ui.add_space(10.0);
+            xemfg_card(app, ui);
 
             if !report.other_dirs.is_empty() {
                 ui.add_space(10.0);
@@ -301,22 +260,15 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 crate::confirm::ask(app, ui.ctx(), req);
             }
             Action::Pick => pick_and_install(app),
-            Action::OpenPatchCard => {
-                app.active_tab = NavTab::Tools;
-                app.tools_subtab = ToolsSubTab::TurkishPatch;
-            }
-            Action::Migrate => {
-                crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_migrate_patch());
-            }
-            Action::ConfirmMigrate => {
-                if crate::patch::process_running(&app.config.paths.active_exe_name) {
-                    app.mods.confirm_migrate = false;
-                    app.push_toast(tr("Oyun çalışıyor; önce kapatın."), true);
-                } else {
-                    app.mods.start_migrate(app.config.paths.clone());
-                }
-            }
             Action::InstallMfg => app.start_deps_install(vec![crate::deps::RuntimeDep::MfgUnlocker], None),
+            Action::Manage(m, op) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(m), None, op)),
+            Action::ViewReady(m) => view_mod(app, m),
+            Action::FileRemove(name, enabled) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(None, Some((name, enabled)), crate::confirm::ManageOp::Remove)),
+            Action::FileView(name, enabled) => {
+                let dir = if enabled { mods::mods_dir(&app.config.paths) } else { mods::disabled_dir(&app.config.paths) };
+                let (msg, err) = super::open_view_target(&super::ViewTarget::Select(dir.join(name)));
+                app.push_toast(msg, err);
+            }
         }
     }
 }
@@ -334,25 +286,61 @@ fn pick_and_install(app: &mut LarpLauncherApp) {
         return;
     }
     let mods_dir = mods::mods_dir(&app.config.paths);
-    if mods::picked_is_turkish_patch(&picked) {
-        // The patch has its own checked installer; it goes to mods\ unless bin\ already has it.
-        let target = mods::patch_dir(&app.config.paths);
-        if target != mods_dir {
-            app.push_toast(tr("Türkçe yama zaten bin\\ içinde kurulu; iki kopya olmasın diye mods\\ içine kurulmadı. Hazır modlar > taşı'yı kullanın."), true);
-            return;
-        }
-        match crate::patch::Source::from_picked(&picked) {
-            Ok(src) => {
-                app.patch.pick_and_install(src, target, app.config.paths.active_exe_name.clone());
-                app.active_tab = NavTab::Tools;
-                app.tools_subtab = ToolsSubTab::TurkishPatch;
-            }
-            Err(e) => app.push_toast(e, true),
-        }
-        return;
-    }
     let picked: Vec<PathBuf> = picked;
     app.mods.start_install(mods_dir, picked);
+}
+
+/// MFG Unlocker entry in "Hazır modlar": same card style as the other ready mods.
+fn mfg_card(
+    report: &mods::ModsReport,
+    app: &mut LarpLauncherApp,
+    ui: &mut Ui,
+    can_write: bool,
+    actions: &mut Vec<Action>,
+) {
+    let pres_badge = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::Mfg);
+    card(ui, Some(pal::PINK), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            title(ui, "MFG Unlocker");
+            if report.mfg_native.is_some() {
+                status_pill(ui, tr("bin\\mfg içinde (larp kendisi bulur)"), pal::MINT);
+            } else if report.mfg.is_some() {
+                status_pill(ui, tr("mods\\mfg içinde"), pal::MINT);
+            } else if pres_badge == crate::mod_manage::Presence::Disabled {
+                status_pill(ui, tr("Devre dışı"), pal::GOLD);
+            } else {
+                status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
+            }
+        });
+        ui.add_space(4.0);
+        muted(ui, tr("Yeni kurulumlar mods\\mfg\\winmm.dll olur; launcher MFG Unlocker açıkken bu yolu LARP_MFG_UNLOCKER_DLL ile oyuna verir, böylece larp onu D3D12'den önce yükler. bin\\mfg içinde varsa o güncellenir, ikinci kopya kurulmaz."));
+        ui.add_space(6.0);
+        let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::Mfg);
+        let mut row = super::mod_action_row::ready_row(&super::mod_action_row::RowInput {
+            presence: pres,
+            blocked: !can_write,
+            busy: app.deps.running,
+            checking: false,
+            latest_known: true,
+            update_available: false,
+            latest_tag: None,
+            install_block: None,
+            has_release_check: false,
+        });
+        if pres == crate::mod_manage::Presence::Active {
+            row.install = super::mod_action_row::Slot::off(tr("Yeniden kur"), tr("MFG Unlocker zaten kurulu."));
+        }
+        match super::mod_action_row::action_row(ui, &row) {
+            Some(super::mod_action_row::RowHit::Install) => actions.push(Action::InstallMfg),
+            Some(super::mod_action_row::RowHit::Toggle) => actions.push(Action::Manage(crate::mod_manage::ReadyMod::Mfg, if pres == crate::mod_manage::Presence::Disabled { crate::confirm::ManageOp::Enable } else { crate::confirm::ManageOp::Disable })),
+            Some(super::mod_action_row::RowHit::Remove) => actions.push(Action::Manage(crate::mod_manage::ReadyMod::Mfg, crate::confirm::ManageOp::Remove)),
+            Some(super::mod_action_row::RowHit::View) => actions.push(Action::ViewReady(crate::mod_manage::ReadyMod::Mfg)),
+            Some(super::mod_action_row::RowHit::CheckOrUpdate) | None => {}
+        }
+        if report.mfg.is_some() && report.mfg_native.is_none() && !app.config.launch.mfg_unlocker {
+            muted(ui, tr("MFG Unlocker kapalı (Parametreler > Görüntü ve MFG); açılmadıkça yüklenmez."));
+        }
+    });
 }
 
 /// World Smith Trainer VI card: one-click install from the official GitHub release into mods\.
@@ -371,6 +359,8 @@ fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         Disable,
         Enable,
         Check,
+        Remove,
+        View,
     }
     let mut act: Option<T> = None;
 
@@ -398,36 +388,33 @@ fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
             tr("Oyun içi trainer menüsü: F8 ile açılır (kol: RB + D-pad sol). Araç spawn, teleport, god mode, silah, korumalar, ESP, polis/aranma ve daha fazlası. GTAHub (git.gtahub.st) WorldSmith sürümünden indirilir, SHA-256 ile doğrulanır ve mods\\worldsmith.dll olarak konur; larp açılışta kendisi yükler."),
         );
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            let ver = latest.as_ref().map(|r| r.tag.clone());
-            if st.active {
-                if up_to_date == Some(false) {
-                    let label = ver.as_ref().map(|v| tf!("Güncelle ({0})", v)).unwrap_or_else(|| tr("Güncelle").to_string());
-                    if ui.add_enabled(can, egui::Button::new(label)).clicked() {
-                        act = Some(T::Install);
-                    }
-                }
-                if ui.add_enabled(can, egui::Button::new(tr("Kaldır (devre dışı bırak)"))).clicked() {
-                    act = Some(T::Disable);
-                }
-            } else {
-                if !st.disabled.is_empty()
-                    && ui.add_enabled(can, egui::Button::new(tr("Etkinleştir"))).clicked()
-                {
-                    act = Some(T::Enable);
-                }
-                let label = ver.as_ref().map(|v| tf!("Kur ({0})", v)).unwrap_or_else(|| tr("Kur").to_string());
-                if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
-                    act = Some(T::Install);
-                }
-            }
-            if ui.add_enabled(!app.trainer.checking, egui::Button::new(tr("Güncellemeyi denetle"))).clicked() {
-                act = Some(T::Check);
-            }
-            if ui.button(tr("Sürüm sayfası")).clicked() {
-                let _ = open::that(trainer::PAGE);
-            }
+        let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::Trainer);
+        let row = super::mod_action_row::ready_row(&super::mod_action_row::RowInput {
+            presence: pres,
+            blocked,
+            busy: app.trainer.busy,
+            checking: app.trainer.checking,
+            latest_known: latest.is_some(),
+            update_available: up_to_date == Some(false),
+            latest_tag: latest.as_ref().map(|r| r.tag.clone()),
+            install_block: None,
+            has_release_check: true,
         });
+        let hit = super::mod_action_row::action_row(ui, &row);
+        match hit {
+            Some(super::mod_action_row::RowHit::Install) => act = Some(T::Install),
+            Some(super::mod_action_row::RowHit::CheckOrUpdate) => {
+                if up_to_date == Some(false) && pres == crate::mod_manage::Presence::Active {
+                    act = Some(T::Install);
+                } else {
+                    act = Some(T::Check);
+                }
+            }
+            Some(super::mod_action_row::RowHit::Toggle) => act = Some(if pres == crate::mod_manage::Presence::Disabled { T::Enable } else { T::Disable }),
+            Some(super::mod_action_row::RowHit::Remove) => act = Some(T::Remove),
+            Some(super::mod_action_row::RowHit::View) => act = Some(T::View),
+            None => {}
+        }
         ui.add_space(4.0);
         if app.trainer.checking {
             muted(ui, tr("En yeni sürüm sorgulanıyor…"));
@@ -460,6 +447,8 @@ fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         Some(T::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Trainer, crate::confirm::ModOp::Disable, None)),
         Some(T::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Trainer, crate::confirm::ModOp::Enable, None)),
         Some(T::Check) => app.trainer.check(app.config.github_token.clone()),
+        Some(T::Remove) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::Trainer), None, crate::confirm::ManageOp::Remove)),
+        Some(T::View) => view_mod(app, crate::mod_manage::ReadyMod::Trainer),
         None => {}
     }
 }
@@ -479,6 +468,8 @@ fn kerosene_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         Disable,
         Enable,
         Check,
+        Remove,
+        View,
     }
     let mut act: Option<T> = None;
 
@@ -512,42 +503,32 @@ fn kerosene_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
             tr("Yükleyici, larp açılırken ViceHook'u başlatır; böylece menü Türkçe yamanın victory.exe adından önce larp'ı tanır. LARP_NO_MODS=1 bu yükleyiciyi durdurmaz. Fazladan Kerosene veya ViceHook kopyası mods\\disabled\\ içine taşınır. World Smith ile birlikte durabilir: onun menüsü F8."),
         );
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            let ver = latest.as_ref().map(|r| r.tag.clone());
-            if st.active() {
-                if up_to_date == Some(false) {
-                    let label = ver.as_ref().map(|v| tf!("Güncelle ({0})", v)).unwrap_or_else(|| tr("Güncelle").to_string());
-                    if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
-                        act = Some(T::Install);
-                    }
-                }
-                if ui.add_enabled(can, egui::Button::new(tr("Kaldır (devre dışı bırak)"))).clicked() {
-                    act = Some(T::Disable);
-                }
-            } else if st.partial() {
-                let label = ver.as_ref().map(|v| tf!("Kur ({0})", v)).unwrap_or_else(|| tr("Kur").to_string());
-                if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
-                    act = Some(T::Install);
-                }
-                if ui.add_enabled(can, egui::Button::new(tr("Kaldır (devre dışı bırak)"))).clicked() {
-                    act = Some(T::Disable);
-                }
-            } else {
-                if st.disabled && ui.add_enabled(can, egui::Button::new(tr("Etkinleştir"))).clicked() {
-                    act = Some(T::Enable);
-                }
-                let label = ver.as_ref().map(|v| tf!("Kur ({0})", v)).unwrap_or_else(|| tr("Kur").to_string());
-                if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
-                    act = Some(T::Install);
-                }
-            }
-            if ui.add_enabled(!app.kerosene.checking, egui::Button::new(tr("Güncellemeyi denetle"))).clicked() {
-                act = Some(T::Check);
-            }
-            if ui.button("GitHub").clicked() {
-                let _ = open::that(kerosene::PAGE);
-            }
+        let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::Kerosene);
+        let row = super::mod_action_row::ready_row(&super::mod_action_row::RowInput {
+            presence: pres,
+            blocked,
+            busy: app.kerosene.busy,
+            checking: app.kerosene.checking,
+            latest_known: latest.is_some(),
+            update_available: up_to_date == Some(false),
+            latest_tag: latest.as_ref().map(|r| r.tag.clone()),
+            install_block: None,
+            has_release_check: true,
         });
+        match super::mod_action_row::action_row(ui, &row) {
+            Some(super::mod_action_row::RowHit::Install) => act = Some(T::Install),
+            Some(super::mod_action_row::RowHit::CheckOrUpdate) => {
+                if up_to_date == Some(false) && pres == crate::mod_manage::Presence::Active {
+                    act = Some(T::Install);
+                } else {
+                    act = Some(T::Check);
+                }
+            }
+            Some(super::mod_action_row::RowHit::Toggle) => act = Some(if pres == crate::mod_manage::Presence::Disabled { T::Enable } else { T::Disable }),
+            Some(super::mod_action_row::RowHit::Remove) => act = Some(T::Remove),
+            Some(super::mod_action_row::RowHit::View) => act = Some(T::View),
+            None => {}
+        }
         ui.add_space(4.0);
         if app.kerosene.checking {
             muted(ui, tr("En yeni sürüm sorgulanıyor…"));
@@ -584,6 +565,8 @@ fn kerosene_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         Some(T::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Kerosene, crate::confirm::ModOp::Disable, None)),
         Some(T::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::Kerosene, crate::confirm::ModOp::Enable, None)),
         Some(T::Check) => app.kerosene.check(app.config.github_token.clone()),
+        Some(T::Remove) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::Kerosene), None, crate::confirm::ManageOp::Remove)),
+        Some(T::View) => view_mod(app, crate::mod_manage::ReadyMod::Kerosene),
         None => {}
     }
 }
@@ -604,6 +587,8 @@ fn optiscaler_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         Disable,
         Enable,
         Check,
+        Remove,
+        View,
     }
     let mut act: Option<T> = None;
 
@@ -635,36 +620,32 @@ fn optiscaler_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
             tr("Kütüphaneleri mods\\optiscaler\\ alt klasörüne gider (oyun alt klasörleri yüklemez), ayarı mods\\OptiScaler.ini. Türkçe yama ve MFG Unlocker'ın winmm.dll'i ile çakışmaz. RTX 30'da beklenen kazanç sınırlıdır: DLSS zaten yerel çalışır; asıl kullanım XeSS/FSR denemek ve kare üretimi. larp ile oyun içinde denenmedi."),
         );
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            let ver = latest.as_ref().map(|r| r.tag.clone());
-            if st.active {
-                if up_to_date == Some(false) {
-                    let label = ver.as_ref().map(|v| tf!("Güncelle ({0})", v)).unwrap_or_else(|| tr("Güncelle").to_string());
-                    if ui.add_enabled(can, egui::Button::new(label)).clicked() {
-                        act = Some(T::Install);
-                    }
-                }
-                if ui.add_enabled(!blocked && !app.optiscaler.busy, egui::Button::new(tr("Kaldır (devre dışı bırak)"))).clicked() {
-                    act = Some(T::Disable);
-                }
-            } else {
-                if !st.disabled.is_empty()
-                    && ui.add_enabled(can, egui::Button::new(tr("Etkinleştir"))).clicked()
-                {
-                    act = Some(T::Enable);
-                }
-                let label = ver.as_ref().map(|v| tf!("Kur ({0})", v)).unwrap_or_else(|| tr("Kur").to_string());
-                if ui.add_enabled(can && latest.is_some(), egui::Button::new(label)).clicked() {
-                    act = Some(T::Install);
-                }
-            }
-            if ui.add_enabled(!app.optiscaler.checking, egui::Button::new(tr("Güncellemeyi denetle"))).clicked() {
-                act = Some(T::Check);
-            }
-            if ui.button("GitHub").clicked() {
-                let _ = open::that(optiscaler::PAGE);
-            }
+        let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::OptiScaler);
+        let row = super::mod_action_row::ready_row(&super::mod_action_row::RowInput {
+            presence: pres,
+            blocked,
+            busy: app.optiscaler.busy,
+            checking: app.optiscaler.checking,
+            latest_known: latest.is_some(),
+            update_available: up_to_date == Some(false),
+            latest_tag: latest.as_ref().map(|r| r.tag.clone()),
+            install_block: None,
+            has_release_check: true,
         });
+        match super::mod_action_row::action_row(ui, &row) {
+            Some(super::mod_action_row::RowHit::Install) => act = Some(T::Install),
+            Some(super::mod_action_row::RowHit::CheckOrUpdate) => {
+                if up_to_date == Some(false) && pres == crate::mod_manage::Presence::Active {
+                    act = Some(T::Install);
+                } else {
+                    act = Some(T::Check);
+                }
+            }
+            Some(super::mod_action_row::RowHit::Toggle) => act = Some(if pres == crate::mod_manage::Presence::Disabled { T::Enable } else { T::Disable }),
+            Some(super::mod_action_row::RowHit::Remove) => act = Some(T::Remove),
+            Some(super::mod_action_row::RowHit::View) => act = Some(T::View),
+            None => {}
+        }
         ui.add_space(4.0);
         if app.optiscaler.checking {
             muted(ui, tr("En yeni sürüm sorgulanıyor…"));
@@ -701,11 +682,220 @@ fn optiscaler_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         Some(T::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::OptiScaler, crate::confirm::ModOp::Disable, None)),
         Some(T::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::OptiScaler, crate::confirm::ModOp::Enable, None)),
         Some(T::Check) => app.optiscaler.check(app.config.github_token.clone()),
+        Some(T::Remove) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::OptiScaler), None, crate::confirm::ManageOp::Remove)),
+        Some(T::View) => view_mod(app, crate::mod_manage::ReadyMod::OptiScaler),
+        None => {}
+    }
+}
+
+/// XeMFG card: the eziogg bundle (OptiScaler XeFG profile + XeSS libraries + MFG Unlocker),
+/// one-click install, update, repair and uninstall for the active project.
+fn xemfg_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    use crate::xemfg;
+    app.xemfg.ensure_checked(app.config.github_token.clone());
+    let st = app.xemfg.status.clone();
+    let latest = app.xemfg.latest.clone();
+    let up_to_date = xemfg::is_latest(&st, latest.as_ref());
+    let blocked = app.is_game_running() || app.is_building();
+    let can = !blocked && !app.xemfg.busy && st.blockers.is_empty();
+
+    enum T {
+        Install,
+        Uninstall,
+        Check,
+        Disable,
+        Enable,
+        View,
+    }
+    let mut act: Option<T> = None;
+
+    card(ui, Some(pal::PINK), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            title(ui, "XeMFG + OptiScaler (eziogg)");
+            if crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::XeMfg) == crate::mod_manage::Presence::Disabled {
+                status_pill(ui, tr("Devre dışı"), pal::GOLD);
+            } else if st.installed {
+                if !st.healthy() {
+                    status_pill(ui, tr("Kurulu · eksik veya değişmiş"), pal::GOLD);
+                } else {
+                    match up_to_date {
+                        Some(true) => status_pill(ui, tr("Kurulu · güncel"), pal::MINT),
+                        Some(false) => status_pill(ui, tr("Kurulu · güncelleme var"), pal::GOLD),
+                        None => status_pill(ui, tr("Kurulu"), pal::MINT),
+                    }
+                }
+                if let Some(t) = &st.tag {
+                    status_pill(ui, t, pal::TEXT_SECONDARY);
+                }
+            } else {
+                status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
+            }
+            status_pill(ui, "XeMFG", pal::TEXT_SECONDARY);
+            status_pill(ui, tr("Upscaler"), pal::TEXT_SECONDARY);
+            status_pill(ui, tr("Kare üretimi"), pal::TEXT_SECONDARY);
+        });
+        ui.add_space(4.0);
+        muted(
+            ui,
+            tr("Hazır ayarlı OptiScaler + XeSS çoklu kare üretimi (2x-6x) paketi: OptiScaler'ın XeFG profili ve MFG Unlocker birlikte gelir. Yazarın GitHub sürümünden (eziogg/XeMFG-on-larp) indirilir, SHA-256 ile doğrulanır."),
+        );
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new(tr("Oyunda: Insert = OptiScaler menüsü  ·  F8 = MFG Unlocker menüsü"))
+                .font(bold_font(12.5))
+                .color(pal::TEXT_PRIMARY),
+        );
+        ui.add_space(2.0);
+        muted(
+            ui,
+            tr("Yazarın klasörünü bin\\ içine kopyalamak yerine güvenli yerleşim kullanılır: OptiScaler mods\\optiscaler.dll (kütüphaneler mods\\optiscaler\\), MFG Unlocker mods\\mfg\\winmm.dll (var olan bin\\mfg güncellenir), ayarlar bin\\ içinde. Türkçe yamanın winmm.dll'i ve bin\\ içindeki DLSS/Streamline dosyaları değişmez. OptiScaler.ini yalnızca XeMFG ayarlarıyla güncellenir, eski değerler kaydedilir. Oyun içinde denenmedi."),
+        );
+        ui.add_space(6.0);
+        let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::XeMfg);
+        let row = super::mod_action_row::ready_row(&super::mod_action_row::RowInput {
+            presence: pres,
+            blocked,
+            busy: app.xemfg.busy,
+            checking: app.xemfg.checking,
+            latest_known: latest.is_some(),
+            update_available: up_to_date == Some(false) || (st.installed && !st.healthy()),
+            latest_tag: latest.as_ref().map(|r| r.tag.clone()),
+            install_block: st.blockers.first().cloned(),
+            has_release_check: true,
+        });
+        match super::mod_action_row::action_row(ui, &row) {
+            Some(super::mod_action_row::RowHit::Install) => act = Some(T::Install),
+            Some(super::mod_action_row::RowHit::CheckOrUpdate) => {
+                if (up_to_date == Some(false) || !st.healthy()) && pres == crate::mod_manage::Presence::Active && latest.is_some() {
+                    act = Some(T::Install);
+                } else {
+                    act = Some(T::Check);
+                }
+            }
+            Some(super::mod_action_row::RowHit::Toggle) => act = Some(if pres == crate::mod_manage::Presence::Disabled { T::Enable } else { T::Disable }),
+            Some(super::mod_action_row::RowHit::Remove) => act = Some(T::Uninstall),
+            Some(super::mod_action_row::RowHit::View) => act = Some(T::View),
+            None => {}
+        }
+        ui.add_space(4.0);
+        if app.xemfg.checking {
+            muted(ui, tr("En yeni sürüm sorgulanıyor…"));
+        } else if let Some(r) = &latest {
+            let size = if r.size > 0 { format!(" · {}", format_bytes(r.size)) } else { String::new() };
+            muted(ui, tf!("En yeni sürüm: {0}{1}", r.tag, size));
+            if !r.reviewed() {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(tr("Bu sürüm launcher'ın incelediği listede değil; kurulum ayrıca onay ister."))
+                            .font(body_font(12.0))
+                            .color(pal::GOLD),
+                    )
+                    .wrap(),
+                );
+            }
+        } else if let Some(e) = &app.xemfg.latest_error {
+            muted(ui, tf!("Sürüm bilgisi alınamadı: {0}", e));
+        }
+        for b in &st.blockers {
+            ui.add(egui::Label::new(egui::RichText::new(b).font(body_font(12.0)).color(pal::GOLD)).wrap());
+        }
+        if st.installed {
+            for f in &st.missing {
+                muted(ui, tf!("Eksik: {0}", f));
+            }
+            for f in &st.modified {
+                muted(ui, tf!("Değişmiş: {0} (Onar eski sürümü yedekleyip yeniden yazar)", f));
+            }
+            if st.no_mods {
+                muted(ui, tr("LARP_NO_MODS=1 açık: oyun mods klasöründeki OptiScaler'ı yüklemez."));
+            }
+            if !st.mfg_option_on {
+                muted(ui, tr("MFG Unlocker seçeneği kapalı (Parametreler > Görüntü ve MFG): açılana kadar larp MFG Unlocker'ı yüklemez, yalnızca OptiScaler çalışır. Launcher bu seçeneği kendiliğinden açmaz."));
+            }
+            if !st.streamline_present {
+                muted(ui, tr("bin\\streamline bulunamadı: MFG Unlocker'ın ihtiyaç duyduğu Streamline çalışma zamanı eksik olabilir."));
+            }
+            muted(
+                ui,
+                tr("Yazarın önerisi: oyun içi kare üretimi KAPALI, Reflex Boost AÇIK, options.ini içinde stream_budget=2500. Yazarın ortam değişkenleri (LARP_MFG_UNLOCKER=1, LARP_SUBRENDER_WORKERS=6) launcher tarafından eklenmez; isterseniz Parametreler'den kendiniz girin."),
+            );
+        }
+        if blocked {
+            muted(ui, tr("Oyun veya derleme çalışırken XeMFG kurulamaz ve kaldırılamaz."));
+        }
+        if app.xemfg.busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                muted(ui, tr("Çalışıyor…"));
+            });
+        }
+        for (is_err, line) in &app.xemfg.log {
+            ui.add(egui::Label::new(egui::RichText::new(line).font(body_font(12.0)).color(if *is_err { pal::DANGER } else { pal::TEXT_BODY })).wrap());
+        }
+    });
+
+    match act {
+        Some(T::Install) => {
+            let req = crate::confirm::request_for_xemfg(crate::confirm::XeOp::Install, latest.as_ref(), st.installed);
+            crate::confirm::ask(app, ui.ctx(), req);
+        }
+        Some(T::Uninstall) => {
+            crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_xemfg(crate::confirm::XeOp::Uninstall, None, true))
+        }
+        Some(T::Check) => app.xemfg.check(app.config.github_token.clone()),
+        Some(T::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::XeMfg), None, crate::confirm::ManageOp::Disable)),
+        Some(T::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::XeMfg), None, crate::confirm::ManageOp::Enable)),
+        Some(T::View) => view_mod(app, crate::mod_manage::ReadyMod::XeMfg),
         None => {}
     }
 }
 
 /// Confirmed single-mod enable / disable (see `crate::confirm`).
+/// Görüntüle for a ready mod: open its folder in Explorer (never creates it).
+pub fn view_mod(app: &mut LarpLauncherApp, m: crate::mod_manage::ReadyMod) {
+    let dir = crate::mod_manage::view_folder(&app.config.paths, m);
+    let (msg, err) = super::open_view_target(&super::ViewTarget::Folder(dir));
+    app.push_toast(msg, err);
+}
+
+fn push_report(app: &mut LarpLauncherApp, rep: mods::InstallReport) {
+    for (is_err, line) in rep.lines {
+        app.push_toast(line, is_err);
+    }
+    app.mods.dirty = true;
+}
+
+/// Confirmed common mod action (disable / enable / remove) for ready mods and plain files.
+pub fn run_manage(
+    app: &mut LarpLauncherApp,
+    ready: Option<crate::mod_manage::ReadyMod>,
+    file: Option<(String, bool)>,
+    op: crate::confirm::ManageOp,
+) {
+    use crate::confirm::ManageOp;
+    use crate::mod_manage as mm;
+    let p = app.config.paths.clone();
+    let exe = app.config.paths.active_exe_name.clone();
+    if let Some(m) = ready {
+        let rep = match op {
+            ManageOp::Disable => mm::disable(&p, m, &exe),
+            ManageOp::Enable => mm::enable(&p, m, &exe),
+            ManageOp::Remove => mm::remove(&p, m, &exe),
+        };
+        push_report(app, rep);
+    } else if let Some((name, enabled)) = file {
+        match op {
+            ManageOp::Remove => match mm::remove_file(&p, &name, enabled, &exe) {
+                Ok(m) => app.push_toast(m, false),
+                Err(e) => app.push_toast(e, true),
+            },
+            ManageOp::Disable => toggle_mod(app, &name, false),
+            ManageOp::Enable => toggle_mod(app, &name, true),
+        }
+        app.mods.dirty = true;
+    }
+}
+
 pub fn toggle_mod(app: &mut LarpLauncherApp, name: &str, enable: bool) {
     if crate::patch::process_running(&app.config.paths.active_exe_name) {
         app.push_toast(tr("Oyun çalışıyor; önce kapatın."), true);
@@ -716,7 +906,25 @@ pub fn toggle_mod(app: &mut LarpLauncherApp, name: &str, enable: bool) {
         }
     }
     app.mods.dirty = true;
-    app.patch.scanned_dir.clear();
+}
+
+/// Confirmed XeMFG install / update / uninstall for the active project (Ayran or LarpCity).
+pub fn run_xemfg(app: &mut LarpLauncherApp, op: crate::confirm::XeOp, approved: Option<String>) {
+    use crate::confirm::XeOp;
+    let p = app.config.paths.clone();
+    let exe = app.config.paths.active_exe_name.clone();
+    match op {
+        XeOp::Install => {
+            let Some(r) = app.xemfg.latest.clone() else { return };
+            if !r.reviewed() && approved.as_deref() != r.sha256.as_deref() {
+                app.push_toast(tr("Sürüm bilgisi değişti; kurulum için yeniden onaylayın."), true);
+                return;
+            }
+            let token = app.config.github_token.clone();
+            app.xemfg.start_install(p, r, exe, token, approved);
+        }
+        XeOp::Uninstall => app.xemfg.start_uninstall(p, exe),
+    }
 }
 
 /// Confirmed Trainer / Kerosene / OptiScaler install, enable or disable.

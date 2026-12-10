@@ -7,7 +7,7 @@
 //! Safety rules (all enforced by `classify`, covered by tests):
 //! * `data\` (settings, saves), `cache\` (shader / pipeline cache), `mods\`, `versions\`, `logs\` and any
 //!   folder named `saves` are never written, moved or deleted.
-//! * `winmm.dll` (Turkish patch) and `siriusceviri.com.bin` are never written, wherever the package puts them.
+//! * `winmm.dll` (Turkish patch) is never written, wherever the package puts it.
 //! * Per-user config files (`options.ini`, `user.env`, `settings.ini`, `controls.ini`, `game_dir.txt`) are only
 //!   created when missing.
 //! * The package's `bin\larp.exe` is deployed under the exe name already in `bin\` (the user's is
@@ -60,7 +60,7 @@ pub fn classify(rel: &[String]) -> Action {
     if lower[..lower.len() - 1].iter().any(|c| c == "saves" || c == "larp-archive") {
         return Action::Skip("kayıt / arşiv");
     }
-    if file == "winmm.dll" || file == "siriusceviri.com.bin" {
+    if file == "winmm.dll" {
         return Action::Skip("Türkçe yama");
     }
     if lower.len() == 2 && lower[0] == "bin" && file == PACKAGE_EXE {
@@ -348,7 +348,6 @@ mod tests {
             "versions/state.json",
             "bin/winmm.dll",
             "WINMM.DLL",
-            "bin/siriusceviri.com.bin",
             "bin/sub/saves/a.sav",
             "bin/larp-archive/old.exe",
             "logs/play.log",
@@ -406,7 +405,6 @@ mod tests {
             ("data/settings.ini", b"[s]"),
             ("cache/pipelines/a.blob", b"BLOB"),
             ("mods/winmm.dll", b"PATCH"),
-            ("mods/siriusceviri.com.bin", b"TR"),
             ("bin/winmm.dll", b"OLD-WINMM"),
             ("bin/larp-tr.exe", b"OLD-EXE"),
             ("options.ini", b"USER-OPTIONS"),

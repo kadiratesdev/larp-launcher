@@ -125,6 +125,7 @@ pub struct LarpLauncherApp {
     pub import_ui: crate::project_import::ImportUi,
     pub kerosene: crate::kerosene::KeroseneUi,
     pub optiscaler: crate::optiscaler::OptiUi,
+    pub xemfg: crate::xemfg::XeUi,
     pub larp_versions: crate::ui::larp_versions_view::LarpVersionsUi,
     /// v1.15.0: Larp-Ayran release tracking (release-only project).
     pub ayran: crate::ui::ayran_view::AyranUi,
@@ -279,6 +280,7 @@ impl LarpLauncherApp {
             import_ui: crate::project_import::ImportUi::default(),
             kerosene: crate::kerosene::KeroseneUi::default(),
             optiscaler: crate::optiscaler::OptiUi::default(),
+            xemfg: crate::xemfg::XeUi::default(),
             larp_versions: crate::ui::larp_versions_view::LarpVersionsUi::default(),
             ayran: Default::default(),
             extras: Default::default(),
@@ -1036,8 +1038,6 @@ impl LarpLauncherApp {
             self.push_toast(msg, is_err);
             self.refresh_archive_state();
             self.mods.dirty = true;
-            // bin\ / mods\ may have just appeared: re-check the Turkish patch status.
-            self.patch.scanned_dir.clear();
         }
         if self.mode == AppMode::Game && self.config.edition.is_ayran() && !self.offline && self.ayran.due() {
             crate::ui::ayran_view::start_check(self);
@@ -1054,26 +1054,14 @@ impl LarpLauncherApp {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
 
-        // 1c. Turkish patch: keep the bin\ status fresh and drain finished jobs
-        let patch_bin = crate::mods::patch_dir(&self.config.paths);
-        self.patch.ensure_scanned(patch_bin);
-        let patch_res = self.patch.poll(&mut self.config);
-        if patch_res.config_changed {
-            self.save_config();
-        }
-        if let Some((msg, is_err)) = patch_res.toast {
-            self.push_toast(msg, is_err);
-        }
 
         // 1c2. Mods folder jobs (install / move the patch into mods\)
         if let Some((msg, is_err)) = self.mods.poll() {
             self.push_toast(msg, is_err);
-            self.patch.scanned_dir.clear();
         }
         if let Some((msg, is_err)) = self.tr_yama.poll(&self.config.paths) {
             self.push_toast(msg, is_err);
             self.mods.dirty = true;
-            self.patch.scanned_dir.clear();
         }
         if let Some((msg, is_err)) = self.import_ui.poll() {
             self.push_toast(msg, is_err);
@@ -1095,6 +1083,11 @@ impl LarpLauncherApp {
         if let Some((msg, is_err)) = self.optiscaler.poll(&self.config.paths, self.config.launch.no_mods) {
             self.push_toast(msg, is_err);
             self.mods.dirty = true;
+        }
+        if let Some((msg, is_err)) = self.xemfg.poll(&self.config.paths, self.config.launch.no_mods, self.config.launch.mfg_unlocker) {
+            self.push_toast(msg, is_err);
+            self.mods.dirty = true;
+            self.refresh_conflicts(true);
         }
 
         if self.mods.report.is_none() || (self.mods.dirty && !self.mods.busy) {
@@ -1276,7 +1269,6 @@ impl LarpLauncherApp {
             || self.is_game_running()
             || self.checking_github
             || self.tools.running
-            || self.patch.working()
             || self.deps.running
             || self.computing_disk_stats
             || self.toast.is_some()

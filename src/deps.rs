@@ -8,7 +8,7 @@
 //!   for MFG Unlocker when available.
 //! * Writes atomically via `<file>.larp-tmp` + rename.
 //! * MFG Unlocker installs into `<larp_dir>\bin\mfg\winmm.dll` and NEVER touches
-//!   `<larp_dir>\bin\winmm.dll` (where the Sirius Çeviri Turkish patch lives).
+//!   `<larp_dir>\bin\winmm.dll` (the Turkish patch).
 
 use crate::config::LauncherConfig;
 use crate::github;

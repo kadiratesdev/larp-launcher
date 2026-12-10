@@ -7,8 +7,8 @@
 //!
 //! * active mod   = `mods\<name>.dll|.asi` (the game loads it at start),
 //! * disabled mod = `mods\disabled\<name>.dll|.asi` (a sub-folder, so the game skips it),
-//! * Turkish patch = `mods\winmm.dll` + `mods\siriusceviri.com.bin` (the patch looks for its
-//!   `.bin` next to its own DLL and writes `tr_yama.log` there),
+//! * Turkish patch = `mods\winmm.dll` + `mods\tr_yama\` (emretascii/gta6-tr-yama; the DLL looks for its
+//!   data folder next to itself and writes `tr_yama.log` there),
 //! * MFG Unlocker = `mods\mfg\winmm.dll`, handed to larp's own MFG loader through
 //!   `LARP_MFG_UNLOCKER_DLL` (it must load before the D3D12 device, which `mods\` does not
 //!   guarantee, and it is also a `winmm.dll`, so it cannot share `mods\` with the patch).
@@ -19,7 +19,7 @@
 
 use crate::config::PathConfig;
 use crate::i18n::tr;
-use crate::patch::{self, KNOWN_DLL_SHA, MFG_DLL_MIN_SIZE, PATCH_BIN, PATCH_DLL};
+use crate::patch::{self, KNOWN_DLL_SHA, MFG_DLL_MIN_SIZE, PATCH_DLL};
 use crate::tf;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
@@ -88,9 +88,9 @@ fn is_patch_dll(path: &Path) -> bool {
     }
 }
 
-/// Turkish patch files present in `dir` (a winmm.dll that is not an MFG Unlocker, or the .bin).
+/// Turkish patch present in `dir` (a winmm.dll that is not an MFG Unlocker).
 pub fn patch_present_in(dir: &Path) -> bool {
-    dir.join(PATCH_BIN).is_file() || is_patch_dll(&dir.join(PATCH_DLL))
+    is_patch_dll(&dir.join(PATCH_DLL))
 }
 
 /// Folder the Turkish patch card works on: `mods\` for new installs, the old `bin\` while the
@@ -123,7 +123,7 @@ pub enum ModKind {
 impl ModKind {
     pub fn label(self) -> &'static str {
         match self {
-            ModKind::TurkishPatch => tr("Türkçe yama (Sirius Çeviri)"),
+            ModKind::TurkishPatch => tr("Türkçe yama"),
             ModKind::MfgUnlocker => "MFG Unlocker",
             ModKind::ViceHook => tr("ViceHook (.asi yükleyici)"),
             ModKind::WorldSmith => "World Smith Trainer",
@@ -166,7 +166,7 @@ pub struct ModsReport {
     pub dir: PathBuf,
     pub exists: bool,
     pub mods: Vec<ModEntry>,
-    /// Non-module files directly in `mods\` (data files such as `siriusceviri.com.bin`).
+    /// Non-module files directly in `mods\` (data files such as translation tables).
     pub data_files: Vec<(String, u64)>,
     /// Other folders larp also loads from, with the modules found there.
     pub other_dirs: Vec<(PathBuf, Vec<String>)>,
@@ -248,11 +248,6 @@ pub fn scan(p: &PathConfig, no_mods: bool) -> ModsReport {
     }
     if r.mfg.is_some() && r.mfg_native.is_some() {
         r.warnings.push(tr("MFG Unlocker hem bin\\mfg hem mods\\mfg içinde: larp bin\\mfg'dekini kullanır.").to_string());
-    }
-    let has_patch_dll = r.mods.iter().any(|m| m.enabled && m.kind == ModKind::TurkishPatch);
-    let has_patch_bin = r.data_files.iter().any(|(n, _)| n.eq_ignore_ascii_case(PATCH_BIN));
-    if has_patch_dll != has_patch_bin && (has_patch_dll || has_patch_bin) {
-        r.warnings.push(tr("Türkçe yama eksik: mods\\ içinde winmm.dll ile siriusceviri.com.bin birlikte olmalı.").to_string());
     }
     let mut lower: Vec<String> = r.mods.iter().filter(|m| m.enabled).map(|m| m.file_name.to_ascii_lowercase()).collect();
     for (d, names) in &r.other_dirs {
@@ -417,8 +412,7 @@ fn place(rep: &mut InstallReport, mods: &Path, target: &Path, mut open: impl FnM
     }
 }
 
-/// Install picked files / one zip into `mods\`. The Turkish patch is handled by the patch card
-/// (`patch::Source`), so callers route it there first.
+/// Install picked files / one zip into `mods\`. The Turkish patch (emretascii/gta6-tr-yama) is installed by its own card.
 pub fn install_into(mods: &Path, picked: &[PathBuf]) -> InstallReport {
     let mut rep = InstallReport { ok: true, ..Default::default() };
     if let Err(e) = fs::create_dir_all(mods) {
@@ -486,87 +480,6 @@ fn install_zip(rep: &mut InstallReport, mods: &Path, zip_path: &Path) {
     }
 }
 
-/// Does the picked set look like the Turkish patch (so the patch flow should install it)?
-pub fn picked_is_turkish_patch(picked: &[PathBuf]) -> bool {
-    picked.iter().any(|p| {
-        let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        if n == PATCH_BIN {
-            return true;
-        }
-        if n.ends_with(".zip") {
-            if let Ok(f) = File::open(p) {
-                if let Ok(mut ar) = zip::ZipArchive::new(BufReader::new(f)) {
-                    return (0..ar.len()).any(|i| {
-                        ar.by_index_raw(i).is_ok_and(|e| {
-                            e.name().rsplit(['/', '\\']).next().unwrap_or("").eq_ignore_ascii_case(PATCH_BIN)
-                        })
-                    });
-                }
-            }
-        }
-        false
-    })
-}
-
-// ---------------------------------------------------------------------------------------------
-// Opt-in: move an existing bin\ Turkish patch into mods\
-// ---------------------------------------------------------------------------------------------
-
-/// Copy `bin\winmm.dll` + `bin\siriusceviri.com.bin` into `mods\`, check the copies, then move the
-/// originals to `bin\patch-backup\<ts>-mods\` (nothing is deleted). Only called from an explicit
-/// button with a confirmation.
-pub fn migrate_patch_to_mods(p: &PathConfig) -> InstallReport {
-    let mut rep = InstallReport { ok: true, ..Default::default() };
-    let bin = p.bin_dir();
-    let mods = mods_dir(p);
-    let dll = bin.join(PATCH_DLL);
-    let data = bin.join(PATCH_BIN);
-    if !is_patch_dll(&dll) || !data.is_file() {
-        rep.err(tr("bin\\ içinde taşınacak tam bir Türkçe yama yok (winmm.dll + siriusceviri.com.bin).").to_string());
-        return rep;
-    }
-    if let Err(e) = fs::create_dir_all(&mods) {
-        rep.err(tf!("{0} oluşturulamadı: {1}", mods.display(), e));
-        return rep;
-    }
-    for name in [PATCH_DLL, PATCH_BIN] {
-        let s = bin.join(name);
-        place(&mut rep, &mods, &mods.join(name), move || Ok(Box::new(BufReader::new(File::open(&s)?))));
-    }
-    if !rep.ok {
-        rep.err(tr("Taşıma durduruldu; bin\\ içindeki dosyalara dokunulmadı.").to_string());
-        return rep;
-    }
-    for name in [PATCH_DLL, PATCH_BIN] {
-        let a = patch::sha_file(&bin.join(name)).ok();
-        let b = patch::sha_file(&mods.join(name)).ok();
-        if a.is_none() || a != b {
-            rep.err(tf!("mods\\{0} doğrulanamadı; bin\\ içindeki dosyalara dokunulmadı.", name));
-            return rep;
-        }
-    }
-    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let backup = bin.join(patch::BACKUP_DIR).join(format!("{ts}-mods"));
-    if let Err(e) = fs::create_dir_all(&backup) {
-        rep.err(tf!("{0} oluşturulamadı: {1}", backup.display(), e));
-        return rep;
-    }
-    for name in [PATCH_DLL, PATCH_BIN, patch::LOG_NAME] {
-        let from = bin.join(name);
-        if !from.is_file() {
-            continue;
-        }
-        match fs::rename(&from, backup.join(name)) {
-            Ok(()) => rep.info(tf!("bin\\{0} -> bin\\{1}\\{2}-mods\\ (yedek).", name, patch::BACKUP_DIR, ts)),
-            Err(e) => rep.err(tf!("bin\\{0} yedeğe taşınamadı: {1}", name, e)),
-        }
-    }
-    rep.changed = true;
-    if rep.ok {
-        rep.info(tr("Türkçe yama artık mods\\ içinden yükleniyor.").to_string());
-    }
-    rep
-}
 
 // ---------------------------------------------------------------------------------------------
 // UI state
@@ -576,7 +489,6 @@ pub struct ModsUi {
     pub report: Option<ModsReport>,
     pub log: Vec<(bool, String)>,
     pub busy: bool,
-    pub confirm_migrate: bool,
     pub dirty: bool,
     pub last_scan: Option<std::time::Instant>,
     tx: Sender<InstallReport>,
@@ -586,7 +498,7 @@ pub struct ModsUi {
 impl Default for ModsUi {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        ModsUi { report: None, log: Vec::new(), busy: false, confirm_migrate: false, dirty: true, last_scan: None, tx, rx }
+        ModsUi { report: None, log: Vec::new(), busy: false, dirty: true, last_scan: None, tx, rx }
     }
 }
 
@@ -606,19 +518,6 @@ impl ModsUi {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let _ = tx.send(install_into(&mods, &picked));
-        });
-    }
-
-    pub fn start_migrate(&mut self, p: PathConfig) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.confirm_migrate = false;
-        self.log.clear();
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            let _ = tx.send(migrate_patch_to_mods(&p));
         });
     }
 
@@ -713,7 +612,6 @@ mod tests {
         let bin = root.join("bin");
         fs::create_dir_all(bin.join("mfg")).unwrap();
         fs::write(bin.join(PATCH_DLL), b"patch").unwrap();
-        fs::write(bin.join(PATCH_BIN), b"data").unwrap();
         fs::write(bin.join("mfg").join("winmm.dll"), b"mfg").unwrap();
         let p = paths(&root);
         assert_eq!(patch_dir(&p), bin);
@@ -799,42 +697,7 @@ mod tests {
         assert!(mods.join("mfg").join("winmm.dll").is_file());
         assert!(!root.join("evil.dll").exists() && !mods.join("evil.dll").exists());
         assert!(!r.ok, "unsafe entry is reported");
-        assert!(!picked_is_turkish_patch(&[zp]));
         let _ = fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn migrate_copies_then_backs_up_bin() {
-        let root = tmp("migrate");
-        let bin = root.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::write(bin.join(PATCH_DLL), b"patch").unwrap();
-        fs::write(bin.join(PATCH_BIN), b"data").unwrap();
-        let p = paths(&root);
-        let r = migrate_patch_to_mods(&p);
-        assert!(r.ok, "{:?}", r.lines);
-        assert_eq!(fs::read(root.join("mods").join(PATCH_DLL)).unwrap(), b"patch");
-        assert_eq!(fs::read(root.join("mods").join(PATCH_BIN)).unwrap(), b"data");
-        assert!(!bin.join(PATCH_DLL).exists());
-        let backups: Vec<_> = fs::read_dir(bin.join(patch::BACKUP_DIR)).unwrap().flatten().collect();
-        assert_eq!(backups.len(), 1);
-        assert!(backups[0].path().join(PATCH_DLL).is_file());
-        assert_eq!(patch_dir(&p), root.join("mods"));
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn migrate_refuses_when_mods_has_a_different_patch() {
-        let root = tmp("migrate2");
-        let bin = root.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::create_dir_all(root.join("mods")).unwrap();
-        fs::write(bin.join(PATCH_DLL), b"patch").unwrap();
-        fs::write(bin.join(PATCH_BIN), b"data").unwrap();
-        fs::write(root.join("mods").join(PATCH_DLL), b"other").unwrap();
-        let r = migrate_patch_to_mods(&paths(&root));
-        assert!(!r.ok);
-        assert!(bin.join(PATCH_DLL).is_file() && bin.join(PATCH_BIN).is_file());
-        let _ = fs::remove_dir_all(&root);
-    }
 }

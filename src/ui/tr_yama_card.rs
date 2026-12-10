@@ -12,6 +12,10 @@ enum Act {
     Install,
     Check,
     GoTrack,
+    Disable,
+    Enable,
+    Remove,
+    View,
 }
 
 pub fn start_install(app: &mut LarpLauncherApp, replace_existing: bool) {
@@ -41,7 +45,9 @@ pub fn card_ui(app: &mut LarpLauncherApp, ui: &mut Ui) {
     card(ui, Some(pal::PINK), |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(tr("Türkçe yama (gta6-tr-yama)")).font(bold_font(14.0)).color(pal::TEXT_PRIMARY));
-            if !st.game_installed {
+            if crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::TrYama) == crate::mod_manage::Presence::Disabled {
+                status_pill(ui, tr("Devre dışı"), pal::GOLD);
+            } else if !st.game_installed {
                 status_pill(ui, tr("Oyun kurulu değil"), pal::DANGER);
             } else if st.new_patch() {
                 match up_to_date {
@@ -50,7 +56,7 @@ pub fn card_ui(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     None => status_pill(ui, tr("Kurulu"), pal::MINT),
                 }
             } else if st.other_patch() {
-                status_pill(ui, tr("Eski Sirius yaması kurulu"), pal::GOLD);
+                status_pill(ui, tr("Başka bir Türkçe yama kurulu"), pal::GOLD);
             } else {
                 status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
             }
@@ -94,7 +100,7 @@ pub fn card_ui(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(
-                    RichText::new(tr("Bu projede eski Sirius yaması var. Yeni yamayı kurarsanız öncekiler önce mods\\patch-backup\\ içine yedeklenir; onay istenir."))
+                    RichText::new(tr("Bu projede başka bir Türkçe yama var. Yeni yamayı kurarsanız öncekiler önce mods\\patch-backup\\ içine yedeklenir; onay istenir."))
                         .font(body_font(11.5))
                         .color(pal::GOLD),
                 )
@@ -114,41 +120,37 @@ pub fn card_ui(app: &mut LarpLauncherApp, ui: &mut Ui) {
         }
 
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            if !st.game_installed {
-                if app.config.edition.is_ayran() && ui.button(tr("Sürüm takibine git (oyunu kur)")).clicked() {
-                    act = Some(Act::GoTrack);
-                }
-            } else {
-                let label = if st.new_patch() {
-                    if up_to_date == Some(false) {
-                        latest.as_ref().map(|r| tf!("Güncelle ({0})", r.tag)).unwrap_or_else(|| tr("Güncelle").to_string())
-                    } else if up_to_date == Some(true) {
-                        tr("Yeniden kur").to_string()
-                    } else {
-                        tr("Kur").to_string()
-                    }
-                } else if st.other_patch() {
-                    tr("Yeni yamaya geç").to_string()
-                } else {
-                    latest.as_ref().map(|r| tf!("Kur ({0})", r.tag)).unwrap_or_else(|| tr("Kur").to_string())
-                };
-                let hide = st.new_patch() && up_to_date == Some(true);
-                if !hide
-                    && ui
-                        .add_enabled(!blocked && !busy && latest.is_some(), egui::Button::new(label))
-                        .clicked()
-                {
-                    act = Some(Act::Install);
-                }
-            }
-            if ui.add_enabled(!app.tr_yama.checking, egui::Button::new(tr("Güncellemeyi denetle"))).clicked() {
-                act = Some(Act::Check);
-            }
-            if busy {
-                ui.spinner();
-            }
+        let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::TrYama);
+        let row = super::mod_action_row::ready_row(&super::mod_action_row::RowInput {
+            presence: pres,
+            blocked,
+            busy,
+            checking: app.tr_yama.checking,
+            latest_known: latest.is_some(),
+            update_available: up_to_date == Some(false) || (st.other_patch() && st.game_installed),
+            latest_tag: latest.as_ref().map(|r| r.tag.clone()),
+            install_block: if st.game_installed { None } else { Some(tr("Bu projede bin klasörü yok: önce oyunu kurun.").to_string()) },
+            has_release_check: true,
         });
+        match super::mod_action_row::action_row(ui, &row) {
+            Some(super::mod_action_row::RowHit::Install) => act = Some(Act::Install),
+            Some(super::mod_action_row::RowHit::CheckOrUpdate) => {
+                if (up_to_date == Some(false) || st.other_patch()) && pres == crate::mod_manage::Presence::Active && latest.is_some() {
+                    act = Some(Act::Install);
+                } else {
+                    act = Some(Act::Check);
+                }
+            }
+            Some(super::mod_action_row::RowHit::Toggle) => {
+                act = Some(if pres == crate::mod_manage::Presence::Disabled { Act::Enable } else { Act::Disable })
+            }
+            Some(super::mod_action_row::RowHit::Remove) => act = Some(Act::Remove),
+            Some(super::mod_action_row::RowHit::View) => act = Some(Act::View),
+            None => {}
+        }
+        if busy {
+            ui.spinner();
+        }
         if blocked {
             ui.label(
                 RichText::new(tr("Oyun veya derleme çalışırken yama kurulamaz."))
@@ -174,6 +176,10 @@ pub fn card_ui(app: &mut LarpLauncherApp, ui: &mut Ui) {
         }
         Some(Act::Check) => app.tr_yama.check(app.config.github_token.clone()),
         Some(Act::GoTrack) => app.active_tab = NavTab::Build,
+        Some(Act::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::TrYama), None, crate::confirm::ManageOp::Disable)),
+        Some(Act::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::TrYama), None, crate::confirm::ManageOp::Enable)),
+        Some(Act::Remove) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::TrYama), None, crate::confirm::ManageOp::Remove)),
+        Some(Act::View) => crate::ui::mods_view::view_mod(app, crate::mod_manage::ReadyMod::TrYama),
         None => {}
     }
 }
