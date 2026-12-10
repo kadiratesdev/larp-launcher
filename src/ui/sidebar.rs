@@ -77,10 +77,20 @@ pub fn show_sidebar(app: &mut LarpLauncherApp, ctx: &egui::Context) {
             ];
 
             ui.spacing_mut().item_spacing.y = 2.0;
+            let ayran = app.config.edition.is_ayran();
             for (tab, label, icon, badge) in nav_items {
                 if app.config.edition.is_neo() && tab == NavTab::Mods {
                     continue;
                 }
+                // Larp-Ayran is release-only: no build page and no larpcity/larp version manager.
+                if ayran && tab == NavTab::LarpVersions {
+                    continue;
+                }
+                let (label, icon, badge) = if ayran && tab == NavTab::Build {
+                    (tr("Sürüm takibi"), VectorIcon::Download, crate::ui::ayran_view::nav_badge(app))
+                } else {
+                    (label, icon, badge)
+                };
                 let label = if app.config.edition.is_neo() && tab == NavTab::LarpVersions {
                     tr("Neo klasörü")
                 } else {

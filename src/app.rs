@@ -121,9 +121,13 @@ pub struct LarpLauncherApp {
     pub deps: crate::deps::DepsUi,
     pub mods: crate::mods::ModsUi,
     pub trainer: crate::trainer::TrainerUi,
+    pub tr_yama: crate::tr_yama::TrYamaUi,
+    pub import_ui: crate::project_import::ImportUi,
     pub kerosene: crate::kerosene::KeroseneUi,
     pub optiscaler: crate::optiscaler::OptiUi,
     pub larp_versions: crate::ui::larp_versions_view::LarpVersionsUi,
+    /// v1.15.0: Larp-Ayran release tracking (release-only project).
+    pub ayran: crate::ui::ayran_view::AyranUi,
     pub extras: crate::ui::extras_ui::ExtrasState,
     pub commit_compare: crate::commit_compare::CompareState,
     /// Conflict check (clashing options), refreshed every few seconds.
@@ -271,9 +275,12 @@ impl LarpLauncherApp {
             deps: crate::deps::DepsUi::new(),
             mods: crate::mods::ModsUi::default(),
             trainer: crate::trainer::TrainerUi::default(),
+            tr_yama: crate::tr_yama::TrYamaUi::default(),
+            import_ui: crate::project_import::ImportUi::default(),
             kerosene: crate::kerosene::KeroseneUi::default(),
             optiscaler: crate::optiscaler::OptiUi::default(),
             larp_versions: crate::ui::larp_versions_view::LarpVersionsUi::default(),
+            ayran: Default::default(),
             extras: Default::default(),
             commit_compare: Default::default(),
             conflict_facts: crate::conflicts::Facts::default(),
@@ -343,7 +350,7 @@ impl LarpLauncherApp {
     /// Open one project. `reset_ui` returns to the home screen (a manual switch).
     pub fn enter_mode(&mut self, edition: crate::edition::GameEdition, reset_ui: bool) {
         if self.mode == AppMode::Game
-            && (self.is_building() || self.is_game_running() || self.deps.running || self.tools.running)
+            && (self.is_building() || self.is_game_running() || self.deps.running || self.tools.running || self.ayran.busy())
         {
             self.push_toast(tr("Oyun, derleme veya kurulum sürerken proje değiştirilemez."), true);
             return;
@@ -376,9 +383,12 @@ impl LarpLauncherApp {
         self.mods.report = None;
         self.mods.dirty = true;
         self.larp_versions.reset_remote();
+        self.ayran.reset();
         self.conflict_at = None;
         self.refresh_archive_state();
-        self.refresh_toolchain();
+        if !edition.is_release_only() {
+            self.refresh_toolchain();
+        }
         self.refresh_disk_stats();
         if edition.is_larp() {
             let src = self.config.paths.source_path();
@@ -388,9 +398,12 @@ impl LarpLauncherApp {
                 }
             });
         }
-        if self.config.build.auto_check_updates {
+        if self.config.build.auto_check_updates && !edition.is_release_only() {
             let max_age = self.config.build.auto_check_interval_mins.max(5) as i64 * 60;
             self.spawn_github_check(max_age);
+        }
+        if edition.is_ayran() {
+            crate::ui::ayran_view::start_check(self);
         }
         if reset_ui {
             self.push_toast(tf!("Aktif proje: {0}", edition.label()), false);
@@ -405,7 +418,7 @@ impl LarpLauncherApp {
         if self.mode == AppMode::Picker {
             return;
         }
-        if self.is_building() || self.is_game_running() || self.deps.running || self.tools.running {
+        if self.is_building() || self.is_game_running() || self.deps.running || self.tools.running || self.ayran.busy() {
             self.push_toast(tr("Oyun, derleme veya kurulum sürerken proje değiştirilemez."), true);
             return;
         }
@@ -637,6 +650,11 @@ impl LarpLauncherApp {
         if self.checking_github {
             return;
         }
+        if self.config.edition.is_release_only() {
+            // Release-only project: the release check replaces the commit / branch check.
+            crate::ui::ayran_view::start_check(self);
+            return;
+        }
         self.checking_github = true;
         self.remote_error = None;
         self.last_github_check = Instant::now();
@@ -682,6 +700,7 @@ impl LarpLauncherApp {
             && !self.is_building()
             && !self.tools.running
             && !self.deps.running
+            && !self.ayran.busy()
     }
 
     pub fn refresh_toolchain(&mut self) {
@@ -728,6 +747,11 @@ impl LarpLauncherApp {
 
     pub fn start_build(&mut self) {
         if self.is_building() {
+            return;
+        }
+        if self.config.edition.is_release_only() {
+            // Larp-Ayran is never built from source; it only installs releases.
+            self.push_toast(tr("Larp-Ayran derlenmez; yalnızca yayınlanan sürüm kurulur."), true);
             return;
         }
         if self.is_game_running() {
@@ -1007,6 +1031,21 @@ impl LarpLauncherApp {
             }
         }
 
+        // Larp-Ayran: finished checks / installs, and the slow automatic re-check.
+        if let Some((msg, is_err)) = self.ayran.poll(&mut self.config) {
+            self.push_toast(msg, is_err);
+            self.refresh_archive_state();
+            self.mods.dirty = true;
+            // bin\ / mods\ may have just appeared: re-check the Turkish patch status.
+            self.patch.scanned_dir.clear();
+        }
+        if self.mode == AppMode::Game && self.config.edition.is_ayran() && !self.offline && self.ayran.due() {
+            crate::ui::ayran_view::start_check(self);
+        }
+        if self.ayran.checking || self.ayran.busy() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+
         self.poll_update(ctx);
         if let Some((msg, is_err)) = self.extras.poll() {
             self.push_toast(msg, is_err);
@@ -1030,6 +1069,14 @@ impl LarpLauncherApp {
         if let Some((msg, is_err)) = self.mods.poll() {
             self.push_toast(msg, is_err);
             self.patch.scanned_dir.clear();
+        }
+        if let Some((msg, is_err)) = self.tr_yama.poll(&self.config.paths) {
+            self.push_toast(msg, is_err);
+            self.mods.dirty = true;
+            self.patch.scanned_dir.clear();
+        }
+        if let Some((msg, is_err)) = self.import_ui.poll() {
+            self.push_toast(msg, is_err);
         }
         if let Some((msg, is_err)) = self.trainer.poll(&self.config.paths) {
             self.push_toast(msg, is_err);
@@ -1420,6 +1467,9 @@ impl eframe::App for LarpLauncherApp {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                     match self.active_tab {
                         NavTab::Dashboard => dashboard::show_dashboard(self, ui),
+                        NavTab::Build | NavTab::LarpVersions if self.config.edition.is_ayran() => {
+                            crate::ui::ayran_view::show_ayran_view(self, ui)
+                        }
                         NavTab::Build => build_view::show_build_view(self, ui),
                         NavTab::Settings => settings_view::show_settings_view(self, ui),
                         NavTab::Mods => crate::ui::mods_view::show_mods_view(self, ui),

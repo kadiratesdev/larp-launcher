@@ -22,8 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-pub const REPO: &str = "worldsmithh/WorldSmithTrainerVI";
-pub const PAGE: &str = "https://github.com/worldsmithh/WorldSmithTrainerVI";
+pub const REPO: &str = "WorldSmith/WorldSmithTrainerVI";
+pub const PAGE: &str = "https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases";
+
 pub const DLL: &str = "worldsmith.dll";
 const STATE_FILE: &str = "trainer-worldsmith.json";
 /// Sanity bounds for the downloaded DLL (releases so far are 5–7 MB).
@@ -41,8 +42,19 @@ pub struct Release {
 
 /// The newest release that has a `worldsmith.dll` asset.
 pub fn fetch_latest(token: &str) -> Result<Release, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let body = crate::github::api_get(&url, token, 300).map_err(|e| e.message())?;
+    let _ = token; // Forgejo releases of WorldSmith are public; no token is sent.
+    let body = match ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .user_agent(concat!("Larp-Launcher/", env!("CARGO_PKG_VERSION"), " (Windows)"))
+        .build()
+        .get(&format!("https://git.gtahub.st/api/v1/repos/{REPO}/releases/latest"))
+        .set("Accept", "application/json")
+        .call()
+    {
+        Ok(r) => r.into_string().map_err(|e| e.to_string())?,
+        Err(e) => return Err(tf!("Sürüm sunucusuna bağlanılamadı: {0}", e)),
+    };
     parse_release(&body)
 }
 
@@ -56,22 +68,47 @@ pub fn parse_release(body: &str) -> Result<Release, String> {
             if !is_official_url(&url) {
                 return Err(tr("worldsmith.dll indirme adresi resmî GitHub deposunda değil; indirilmedi.").to_string());
             }
-            let sha256 = a
+            let mut sha256 = a
                 .get("digest")
                 .and_then(|d| d.as_str())
                 .and_then(|d| d.strip_prefix("sha256:"))
                 .map(|d| d.to_ascii_lowercase());
+            if sha256.is_none() {
+                sha256 = v.get("body").and_then(|b| b.as_str()).and_then(sha_from_notes);
+            }
             return Ok(Release { tag, url, size: a.get("size").and_then(|s| s.as_u64()).unwrap_or(0), sha256 });
         }
     }
     Err(tf!("{0} sürümünde worldsmith.dll yok.", tag))
 }
 
-/// Only `https://github.com/worldsmithh/WorldSmithTrainerVI/releases/download/...`.
+/// Only `https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/download/...` (or its attachments).
 pub fn is_official_url(url: &str) -> bool {
-    url.strip_prefix("https://github.com/")
-        .and_then(|rest| rest.strip_prefix(REPO))
-        .is_some_and(|rest| rest.starts_with("/releases/download/"))
+    if url.contains("..") || url.contains('\\') {
+        return false;
+    }
+    let prefixes = [
+        concat!("https://git.gtahub.st/", "WorldSmith/WorldSmithTrainerVI", "/releases/download/"),
+    ];
+    prefixes.iter().any(|p| url.strip_prefix(p).is_some_and(|tail| !tail.is_empty() && !tail.contains("://")))
+}
+
+/// Forgejo has no asset `digest`; the release notes list the hashes
+/// ("of `worldsmith.dll` inside it `<64 hex>`"). Take the hash that follows the dll's name.
+fn sha_from_notes(body: &str) -> Option<String> {
+    let lower = body.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find(DLL) {
+        let at = from + i + DLL.len();
+        let window = &body[at..(at + 160).min(body.len())];
+        for tok in window.split(|c: char| !c.is_ascii_hexdigit()) {
+            if tok.len() == 64 {
+                return Some(tok.to_ascii_lowercase());
+            }
+        }
+        from = at;
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -518,8 +555,8 @@ mod tests {
     #[test]
     fn release_json_gives_dll_digest() {
         let body = r#"{"tag_name":"v2026.12.06","assets":[
-          {"name":"Install.cmd","browser_download_url":"https://github.com/worldsmithh/WorldSmithTrainerVI/releases/download/v2026.12.06/Install.cmd","size":2552},
-          {"name":"worldsmith.dll","browser_download_url":"https://github.com/worldsmithh/WorldSmithTrainerVI/releases/download/v2026.12.06/worldsmith.dll","size":7007232,"digest":"sha256:22CF7837A63690CD15A98936A4F34E43F55D41F9A28CA60094A5812E5CA3777C"}]}"#;
+          {"name":"Install.cmd","browser_download_url":"https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/download/v2026.12.06/Install.cmd","size":2552},
+          {"name":"worldsmith.dll","browser_download_url":"https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/download/v2026.12.06/worldsmith.dll","size":7007232,"digest":"sha256:22CF7837A63690CD15A98936A4F34E43F55D41F9A28CA60094A5812E5CA3777C"}]}"#;
         let r = parse_release(body).unwrap();
         assert_eq!(r.tag, "v2026.12.06");
         assert_eq!(r.size, 7007232);
@@ -530,8 +567,9 @@ mod tests {
     fn unofficial_download_url_is_refused() {
         let body = r#"{"tag_name":"x","assets":[{"name":"worldsmith.dll","browser_download_url":"https://evil.example/worldsmith.dll","size":1}]}"#;
         assert!(parse_release(body).is_err());
-        assert!(!is_official_url("https://github.com/other/WorldSmithTrainerVI/releases/download/x/worldsmith.dll"));
-        assert!(is_official_url("https://github.com/worldsmithh/WorldSmithTrainerVI/releases/download/x/worldsmith.dll"));
+        assert!(!is_official_url("https://git.gtahub.st/other/WorldSmithTrainerVI/releases/download/x/worldsmith.dll"));
+        assert!(is_official_url("https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/download/x/worldsmith.dll"));
+        assert!(!is_official_url("https://github.com/worldsmithh/WorldSmithTrainerVI/releases/download/x/worldsmith.dll"));
     }
 
     #[test]

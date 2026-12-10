@@ -13,12 +13,19 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
     let time = ui.input(|i| i.time);
     let active_sha = app.active_short_sha();
     let active_exe = app.config.paths.active_exe_name.clone();
-    let branch_label = if !app.config.build.pr_number.trim().is_empty() {
+    let is_ayran = app.config.edition.is_ayran();
+    let branch_label = if is_ayran {
+        if app.config.ayran.installed_tag.is_empty() {
+            tr("Kurulu değil").to_string()
+        } else {
+            app.config.ayran.installed_tag.clone()
+        }
+    } else if !app.config.build.pr_number.trim().is_empty() {
         format!("PR #{}", app.config.build.pr_number.trim())
     } else {
         app.config.build.branch.clone()
     };
-    let commits_ahead = app.commits_ahead();
+    let commits_ahead = if is_ayran { None } else { app.commits_ahead() };
     let is_running = app.is_game_running();
     let is_building = app.is_building();
 
@@ -91,12 +98,17 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         app.stop_game();
                     }
                 } else {
-                    let can_play = !is_building && !app.deps.running;
-                    let sub = tf!("{0} • {1} FPS • {2}", app.config.launch.console_mode.short_label(), app.config.launch.frame_rate, if app.config.launch.mfg_unlocker {
+                    let installed_ok = !is_ayran || app.config.paths.active_exe_path().is_file();
+                    let can_play = !is_building && !app.deps.running && installed_ok;
+                    let sub = if !installed_ok {
+                        tr("Önce Larp-Ayran sürümünü kurun").to_string()
+                    } else {
+                        tf!("{0} • {1} FPS • {2}", app.config.launch.console_mode.short_label(), app.config.launch.frame_rate, if app.config.launch.mfg_unlocker {
                             "MFG"
                         } else {
                             "Standart"
-                        });
+                        })
+                    };
                     let play = primary_button(
                         ui,
                         tr("Oyunu başlat"),
@@ -113,7 +125,9 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     }
                 }
 
-                if is_building {
+                if is_ayran {
+                    crate::ui::ayran_view::dashboard_action_button(app, ui, build_w);
+                } else if is_building {
                     if secondary_button(
                         ui,
                         tr("Derlemeyi iptal et"),
@@ -173,7 +187,9 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_preload());
                 }
 
-                if secondary_button(
+                if is_ayran {
+                    crate::ui::ayran_view::dashboard_check_button(app, ui, secondary_w);
+                } else if secondary_button(
                     ui,
                     if app.checking_github {
                         tr("Kontrol…")
@@ -253,14 +269,22 @@ pub fn show_dashboard(app: &mut LarpLauncherApp, ui: &mut Ui) {
                         Vec2::new(right_w, col_h),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            show_upstream_commits_card(app, ui, col_h);
+                            if is_ayran {
+                                crate::ui::ayran_view::dashboard_card(app, ui, col_h);
+                            } else {
+                                show_upstream_commits_card(app, ui, col_h);
+                            }
                         },
                     );
                 });
             } else {
                 show_quick_controls_and_log(app, ui, 420.0);
                 ui.add_space(10.0);
-                show_upstream_commits_card(app, ui, 420.0);
+                if is_ayran {
+                    crate::ui::ayran_view::dashboard_card(app, ui, 420.0);
+                } else {
+                    show_upstream_commits_card(app, ui, 420.0);
+                }
             }
         });
 }

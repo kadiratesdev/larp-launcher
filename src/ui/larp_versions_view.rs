@@ -266,6 +266,9 @@ impl From<CachedRel> for GhRelease {
 
 /// Why a switch / download is not allowed right now (game running, build running, job running).
 fn blocked_reason(app: &LarpLauncherApp) -> Option<String> {
+    if !app.config.edition.uses_larpcity_releases() {
+        return Some(tr("larpcity/larp sürüm paketleri bu projeye kurulmaz.").to_string());
+    }
     if app.is_game_running() || crate::patch::process_running(&app.config.paths.active_exe_name) {
         return Some(tr("Oyun açıkken sürüm değiştirilemez. Önce oyunu kapatın.").to_string());
     }
@@ -292,6 +295,10 @@ pub fn start_activate(app: &mut LarpLauncherApp, target: Target) {
 }
 
 pub fn start_download(app: &mut LarpLauncherApp, rel: GhRelease) {
+    if !app.config.edition.uses_larpcity_releases() {
+        app.push_toast(tr("larpcity/larp sürüm paketleri bu projeye kurulmaz."), true);
+        return;
+    }
     if app.larp_versions.job.is_some() {
         return;
     }
@@ -357,9 +364,13 @@ pub fn active_label(app: &LarpLauncherApp) -> String {
 
 /// Dashboard line: active game version + a button to the page.
 pub fn dashboard_line(app: &mut LarpLauncherApp, ui: &mut Ui) {
-    if app.config.edition.is_neo() {
+    if app.config.edition.is_neo() || app.config.edition.is_ayran() {
         ui.horizontal_wrapped(|ui| {
-            status_pill(ui, "LarpCity Neo", pal::INFO);
+            status_pill(
+                ui,
+                app.config.edition.label(),
+                if app.config.edition.is_ayran() { pal::VIOLET } else { pal::INFO },
+            );
             ui.label(
                 RichText::new(app.config.paths.larp_dir.clone())
                     .font(mono_font(11.5))

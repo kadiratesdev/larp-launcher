@@ -43,7 +43,7 @@ fn newest_installed(app: &LarpLauncherApp) -> Option<String> {
 
 fn ensure_data(app: &mut LarpLauncherApp) {
     app.larp_versions.ensure_local(&app.config.paths);
-    if !app.config.edition.is_neo() {
+    if app.config.edition.uses_larpcity_releases() {
         let token = app.config.github_token.clone();
         app.larp_versions.ensure_list(&app.config.paths, token);
     }
@@ -115,7 +115,7 @@ enum Act {
 
 /// Dashboard card (LarpCity only). Registered as the tour target "quick".
 pub fn quick_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
-    if app.config.edition.is_neo() {
+    if !app.config.edition.uses_larpcity_releases() {
         return;
     }
     ensure_data(app);
@@ -269,7 +269,8 @@ pub fn auto_start(app: &mut LarpLauncherApp) {
     if app.tour.active || app.onboarding.welcome_open {
         return;
     }
-    let neo = app.config.edition.is_neo();
+    // Neo and Larp-Ayran have their own folders and release sources: no larpcity/larp welcome / quick start.
+    let neo = !app.config.edition.uses_larpcity_releases();
     if !neo {
         app.larp_versions.ensure_local(&app.config.paths);
         if app.larp_versions.active.is_none() {
@@ -300,7 +301,7 @@ pub fn welcome_modal(app: &mut LarpLauncherApp, ctx: &egui::Context) {
     if !app.onboarding.welcome_open {
         return;
     }
-    if app.config.edition.is_neo() {
+    if !app.config.edition.uses_larpcity_releases() {
         app.onboarding.welcome_open = false;
         return;
     }

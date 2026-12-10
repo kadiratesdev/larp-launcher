@@ -493,7 +493,7 @@ struct LiveGame {
 
 impl LiveGame {
     fn from_profile(profile: &Profile, config: &LauncherConfig, running: bool) -> Option<Self> {
-        let paths = [&config.larp_ws.paths, &config.neo_ws.paths];
+        let paths = [&config.larp_ws.paths, &config.neo_ws.paths, &config.ayran_ws.paths];
         if !paths
             .iter()
             .any(|path| profile.is_from_title_folder(&path.resolved_data_dir().join(TITLE_ID)))
@@ -599,6 +599,7 @@ fn toolbar(ui: &mut Ui, ctx: &Context, config: &LauncherConfig, editor: &mut Sav
     theme::card(ui, None, |ui| {
         let classic = config.larp_ws.paths.resolved_data_dir().join(TITLE_ID);
         let neo = config.neo_ws.paths.resolved_data_dir().join(TITLE_ID);
+        let ayran = config.ayran_ws.paths.resolved_data_dir().join(TITLE_ID);
         theme::section_title(ui, tr("Kayıt kaynağı"));
         ui.horizontal_wrapped(|ui| {
             if action_button(ui, tr("Dosya içe aktar"), Action::Import, true).clicked() {
@@ -635,6 +636,17 @@ fn toolbar(ui: &mut Ui, ctx: &Context, config: &LauncherConfig, editor: &mut Sav
             .clicked()
             {
                 editor.open(ctx, neo);
+            }
+            if action_button(
+                ui,
+                tr("Larp-Ayran kayıtları"),
+                Action::Neutral,
+                ayran.join("saves").is_dir(),
+            )
+            .on_disabled_hover_text(tr("Bu kurulumda kayıt klasörü bulunamadı."))
+            .clicked()
+            {
+                editor.open(ctx, ayran);
             }
         });
         if editor.profile.is_none() {

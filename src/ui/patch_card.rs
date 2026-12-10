@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use crate::tf;
 use crate::patch::{self, Kind, Level, Op, Source};
 use crate::theme::{
-    VectorIcon, body_font, bold_font, card, mono_font, pal, primary_button, secondary_button,
+    VectorIcon, body_font, bold_font, card, mono_font, pal, secondary_button,
     status_pill,
 };
 use egui::{Color32, Ui, Vec2};
@@ -78,13 +78,6 @@ fn file_dialog() -> rfd::FileDialog {
     d
 }
 
-fn primary_btn_w(ui: &Ui, label: &str) -> f32 {
-    ui.painter()
-        .layout_no_wrap(label.to_string(), bold_font(15.0), Color32::WHITE)
-        .size()
-        .x
-        + 66.0
-}
 
 fn secondary_btn_w(ui: &Ui, label: &str) -> f32 {
     ui.painter()
@@ -139,32 +132,29 @@ pub fn show_patch_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 }
             }
         });
+        if matches!(kind, Some(Kind::NoBinDir)) {
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(tr("Bu projede bin klasörü yok: önce oyunu kurun, sonra Türkçe yamayı kurun."))
+                        .font(body_font(12.0))
+                        .color(pal::DANGER),
+                )
+                .wrap(),
+            );
+            if app.config.edition.is_ayran() && ui.button(tr("Sürüm takibine git (oyunu kur)")).clicked() {
+                app.active_tab = NavTab::Build;
+            }
+        }
         ui.add_space(4.0);
         muted(
             ui,
-            tr("1) Google Drive linkinden Türkçe yama zipini indirin. 2) 'Zip seç ve otomatik kur' ile seçin; launcher winmm.dll ve siriusceviri.com.bin dosyalarını mods klasörüne kurar ve LARP_HOST_NAME=victory.exe ayarını açar."),
+            tr("Yeni Türkçe yama Modlar sayfasından emretascii/gta6-tr-yama sürümünden tek tıkla kurulur. Buradaki zip seçimi eski Sirius paketini elle kurmak içindir (winmm.dll + siriusceviri.com.bin, mods klasörüne)."),
         );
         ui.add_space(10.0);
 
         // Step 1 (Download) + Step 2 (Pick zip & auto-install)
         ui.horizontal_wrapped(|ui| {
-            let dl_label = tr("Türkçe yamayı indir");
-            if primary_button(
-                ui,
-                dl_label,
-                None,
-                Vec2::new(primary_btn_w(ui, dl_label).max(195.0), 36.0),
-                pal::ACCENT,
-                Color32::WHITE,
-                VectorIcon::Download,
-                true,
-            )
-            .on_hover_text(patch::DRIVE_DOWNLOAD_URL)
-            .clicked()
-            {
-                let _ = open::that(patch::DRIVE_DOWNLOAD_URL);
-            }
-
             let pick_label = tr("Zip seç ve otomatik kur");
             if secondary_button(
                 ui,
@@ -225,20 +215,6 @@ pub fn show_patch_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         });
 
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui.link(tr("Sirius Çeviri resmî konusunu aç")).clicked() {
-                let _ = open::that(patch::THREAD_URL);
-            }
-            ui.label(egui::RichText::new("•").font(body_font(11.0)).color(pal::TEXT_MUTED));
-            if ui
-                .link(tr("Google Drive indirme bağlantısını kopyala"))
-                .clicked()
-            {
-                ui.ctx().copy_text(patch::DRIVE_DOWNLOAD_URL.to_string());
-                toast = Some(tr("İndirme bağlantısı panoya kopyalandı.").to_string());
-            }
-        });
-
         ui.add_space(10.0);
 
         // Installed files
@@ -432,7 +408,12 @@ pub fn show_patch_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
                 .pick_and_install(s, bin_dir.clone(), app.config.paths.active_exe_name.clone());
         } else {
             app.patch.set_source(s);
-            if blocked {
+            if !bin_ok {
+                app.push_toast(
+                    tr("Bu projede bin klasörü yok: önce oyunu kurun, sonra Türkçe yamayı kurun."),
+                    true,
+                );
+            } else if blocked {
                 app.push_toast(
                     tr("Oyun veya derleme çalışırken kurma ve kaldırma kapalıdır."),
                     true,
@@ -515,20 +496,6 @@ pub fn show_build_warning(app: &mut LarpLauncherApp, ui: &mut Ui) {
                             Err(e) => toast_err = Some(e),
                         }
                     }
-                }
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(tr("Türkçe yamayı indir"))
-                                .font(bold_font(11.5))
-                                .color(pal::CYAN),
-                        )
-                        .small(),
-                    )
-                    .on_hover_text(patch::DRIVE_DOWNLOAD_URL)
-                    .clicked()
-                {
-                    let _ = open::that(patch::DRIVE_DOWNLOAD_URL);
                 }
                 if app.patch.working() {
                     ui.add(egui::Spinner::new().size(14.0));

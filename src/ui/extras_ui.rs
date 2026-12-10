@@ -205,9 +205,9 @@ pub fn dashboard_banners(app: &mut LarpLauncherApp, ui: &mut Ui) {
     if !app.config.extras.update_alerts {
         return;
     }
-    let neo = app.config.edition.is_neo();
+    let neo = !app.config.edition.uses_larpcity_releases();
     // Offline / rate-limited: load_list falls back to the cached list.
-    // Neo must not pull larpcity/larp release zips into its own folder.
+    // Neo and Larp-Ayran must not pull larpcity/larp release zips into their own folders.
     if !neo {
         let token = app.config.github_token.clone();
         app.larp_versions.ensure_list(&app.config.paths, token);

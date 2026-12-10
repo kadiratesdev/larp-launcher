@@ -20,10 +20,11 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const PATCH_DLL: &str = "winmm.dll";
 pub const PATCH_BIN: &str = "siriusceviri.com.bin";
@@ -32,8 +33,6 @@ pub const LOG_NAME: &str = "tr_yama.log";
 pub const BACKUP_DIR: &str = "patch-backup";
 #[cfg(test)]
 pub const OFFICIAL_ZIP_NAME: &str = "GTA6_Turkce_Yama_PC_SiriusCeviri_2026-11-28.zip";
-pub const THREAD_URL: &str = "https://siriusceviri.com/threads/grand-theft-auto-vi-turkce-yama-ps5-pc.20/";
-pub const DRIVE_DOWNLOAD_URL: &str = "https://drive.google.com/file/d/1ikYGQSiRC5ej3mG0WXhwyV8cLVi-oAVD/view?usp=sharing";
 pub const PR_URL: &str = "https://github.com/larpcity/larp/pull/1751";
 /// Merge commit of larpcity/larp#1751 (host_name::apply before menu_choices).
 pub const FIX_COMMIT: &str = "bf53ca5d0a249dcb73e5353830d1493288cc82ad";
@@ -1000,6 +999,7 @@ pub struct PatchUi {
     pub scanning: bool,
     /// bin dir the current `status` belongs to; a change triggers a rescan.
     pub scanned_dir: String,
+    missing_scan_at: Option<Instant>,
     pub source_fix: SourceFix,
     source_fix_dir: String,
     tx: Sender<Msg>,
@@ -1018,6 +1018,7 @@ impl PatchUi {
             busy: false,
             inspecting: false,
             scanning: false,
+            missing_scan_at: None,
             scanned_dir: String::new(),
             source_fix: SourceFix::Unknown,
             source_fix_dir: String::new(),
@@ -1079,7 +1080,19 @@ impl PatchUi {
     }
 
     pub fn ensure_scanned(&mut self, bin_dir: PathBuf) {
-        if !self.scanning && self.scanned_dir != bin_dir.to_string_lossy() {
+        if self.scanning {
+            return;
+        }
+        if self.scanned_dir != bin_dir.to_string_lossy() {
+            self.rescan(bin_dir);
+            return;
+        }
+        // The folder can appear after the first scan (Larp-Ayran is installed later, the project is
+        // switched, ...). A "missing" status for the same path is re-checked every few seconds.
+        let missing = self.status.as_ref().is_some_and(|s| !s.bin_dir_ok);
+        let due = self.missing_scan_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3));
+        if missing && due && (bin_dir.is_dir() || is_new_mods_dir(&bin_dir)) {
+            self.missing_scan_at = Some(Instant::now());
             self.rescan(bin_dir);
         }
     }

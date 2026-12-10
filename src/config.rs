@@ -559,6 +559,10 @@ pub struct LauncherConfig {
     pub larp_ws: crate::edition::Workspace,
     /// Full independent copy of LarpCity Neo. Never shares a folder with `larp_ws`.
     pub neo_ws: crate::edition::Workspace,
+    /// v1.15.0: Larp-Ayran (release-only). Own folder; settings start as a copy of `larp_ws`.
+    pub ayran_ws: crate::edition::Workspace,
+    /// v1.15.0: where Larp-Ayran's releases come from and which one is installed.
+    pub ayran: crate::release_track::TrackConfig,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -672,6 +676,7 @@ impl Default for LauncherConfig {
         let mut neo_ws = crate::edition::Workspace::neo(&paths.game_dir);
         crate::edition::separate_paths(&mut larp_ws.paths, &mut neo_ws.paths);
         larp_ws.paths = paths.clone();
+        let ayran_ws = crate::edition::Workspace::ayran(&larp_ws);
 
         Self {
             paths,
@@ -687,6 +692,8 @@ impl Default for LauncherConfig {
             edition: crate::edition::GameEdition::Larp,
             larp_ws,
             neo_ws,
+            ayran_ws,
+            ayran: crate::release_track::TrackConfig::default(),
         }
     }
 }
@@ -701,6 +708,7 @@ pub fn parse_config_str(raw: &str) -> Result<(LauncherConfig, bool), String> {
     let v: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let has_stores = v.get("larp_ws").and_then(|x| x.as_object()).is_some()
         || v.get("neo_ws").and_then(|x| x.as_object()).is_some();
+    let has_ayran = v.get("ayran_ws").and_then(|x| x.as_object()).is_some();
     let mut cfg: LauncherConfig = serde_json::from_value(v).map_err(|e| e.to_string())?;
     let mut needs_save = !has_stores;
     if !has_stores {
@@ -714,11 +722,21 @@ pub fn parse_config_str(raw: &str) -> Result<(LauncherConfig, bool), String> {
         let ws = match cfg.edition {
             crate::edition::GameEdition::Larp => cfg.larp_ws.clone(),
             crate::edition::GameEdition::Neo => cfg.neo_ws.clone(),
+            crate::edition::GameEdition::Ayran if has_ayran => cfg.ayran_ws.clone(),
+            crate::edition::GameEdition::Ayran => cfg.larp_ws.clone(),
         };
+        if !has_ayran {
+            cfg.edition = crate::edition::GameEdition::Larp;
+        }
         ws.write_live(&mut cfg);
         needs_save |= cfg.separate_stores();
     } else {
         cfg.larp_ws = crate::edition::Workspace::from_live(&cfg);
+    }
+    if !has_ayran {
+        // Older config.json: Larp-Ayran gets its own workspace, copied from the user's LarpCity settings.
+        cfg.ayran_ws = crate::edition::Workspace::ayran(&cfg.larp_ws);
+        needs_save = true;
     }
     Ok((cfg, needs_save))
 }
@@ -735,6 +753,14 @@ impl LauncherConfig {
         let before = self.launch.custom_env.len();
         self.launch.custom_env.retain(|c| !c.key.trim().eq_ignore_ascii_case(NEVER_PASSED_ENV));
         changed |= self.launch.custom_env.len() != before;
+        // The same rule for the stored Larp-Ayran workspace (its fields are not live while LarpCity is open).
+        if !self.ayran_ws.launch.frame_generation.trim().eq_ignore_ascii_case("auto") {
+            self.ayran_ws.launch.frame_generation = "auto".to_string();
+            changed = true;
+        }
+        let before = self.ayran_ws.launch.custom_env.len();
+        self.ayran_ws.launch.custom_env.retain(|c| !c.key.trim().eq_ignore_ascii_case(NEVER_PASSED_ENV));
+        changed |= self.ayran_ws.launch.custom_env.len() != before;
         // v1.11.0: the larp repo moved to larpcity/larp.
         if let Some(new) = migrated_repo_ref(&self.build.repo_url) {
             self.build.repo_url = new;
@@ -761,6 +787,7 @@ impl LauncherConfig {
         match self.edition {
             crate::edition::GameEdition::Larp => self.larp_ws = ws,
             crate::edition::GameEdition::Neo => self.neo_ws = ws,
+            crate::edition::GameEdition::Ayran => self.ayran_ws = ws,
         }
     }
 
@@ -771,6 +798,7 @@ impl LauncherConfig {
         let ws = match next {
             crate::edition::GameEdition::Larp => self.larp_ws.clone(),
             crate::edition::GameEdition::Neo => self.neo_ws.clone(),
+            crate::edition::GameEdition::Ayran => self.ayran_ws.clone(),
         };
         ws.write_live(self);
         self.separate_stores();
@@ -783,6 +811,7 @@ impl LauncherConfig {
         let before_neo_src = self.neo_ws.paths.source_dir.clone();
         let before_neo_dir = self.neo_ws.paths.larp_dir.clone();
         let before_slug = self.larp_ws.build.repo_slug.clone();
+        let before_ayran_dir = self.ayran_ws.paths.larp_dir.clone();
         if self.larp_ws.build.repo_slug == crate::edition::NEO_REPO_SLUG
             || self.larp_ws.build.repo_url.contains("larpcity-neo")
         {
@@ -790,9 +819,19 @@ impl LauncherConfig {
             self.larp_ws.build.repo_slug = LARP_REPO_SLUG.to_string();
         }
         crate::edition::separate_paths(&mut self.larp_ws.paths, &mut self.neo_ws.paths);
+        // Larp-Ayran never shares a runtime folder with LarpCity or Neo (its exe swaps would hit theirs).
+        if crate::edition::same_dir(&self.ayran_ws.paths.larp_dir, &self.larp_ws.paths.larp_dir)
+            || crate::edition::same_dir(&self.ayran_ws.paths.larp_dir, &self.neo_ws.paths.larp_dir)
+            || self.ayran_ws.paths.larp_dir.trim().is_empty()
+        {
+            self.ayran_ws.paths.larp_dir = crate::edition::default_ayran_runtime();
+        }
         if self.edition == crate::edition::GameEdition::Neo {
             self.paths.larp_dir = self.neo_ws.paths.larp_dir.clone();
             self.paths.source_dir = self.neo_ws.paths.source_dir.clone();
+        } else if self.edition == crate::edition::GameEdition::Ayran {
+            self.paths.larp_dir = self.ayran_ws.paths.larp_dir.clone();
+            self.paths.source_dir = self.ayran_ws.paths.source_dir.clone();
         } else {
             self.paths.larp_dir = self.larp_ws.paths.larp_dir.clone();
             self.paths.source_dir = self.larp_ws.paths.source_dir.clone();
@@ -802,6 +841,7 @@ impl LauncherConfig {
             || before_neo_src != self.neo_ws.paths.source_dir
             || before_neo_dir != self.neo_ws.paths.larp_dir
             || before_slug != self.larp_ws.build.repo_slug
+            || before_ayran_dir != self.ayran_ws.paths.larp_dir
     }
 
     pub fn config_file_path() -> PathBuf {
@@ -821,10 +861,10 @@ impl LauncherConfig {
                     // The old default of 15 minutes was what exhausted the API limit.
                     if cfg.build.auto_check_interval_mins <= 15 {
                         cfg.build.auto_check_interval_mins = 30;
-                        if cfg.edition == crate::edition::GameEdition::Larp {
-                            cfg.larp_ws.build.auto_check_interval_mins = 30;
-                        } else {
-                            cfg.neo_ws.build.auto_check_interval_mins = 30;
+                        match cfg.edition {
+                            crate::edition::GameEdition::Larp => cfg.larp_ws.build.auto_check_interval_mins = 30,
+                            crate::edition::GameEdition::Neo => cfg.neo_ws.build.auto_check_interval_mins = 30,
+                            crate::edition::GameEdition::Ayran => cfg.ayran_ws.build.auto_check_interval_mins = 30,
                         }
                         needs_save = true;
                     }
@@ -1547,6 +1587,53 @@ mod tests {
     }
 
     #[test]
+    fn old_config_grows_a_release_only_ayran_workspace_and_round_trips() {
+        let raw = r#"{
+            "paths": {"larp_dir": "C:\\Classic", "source_dir": "C:\\src-larp", "game_dir": "D:\\Game", "active_exe_name": "larp-tr.exe"},
+            "build": {"branch": "amd-test", "repo_slug": "larpcity/larp", "repo_url": "https://github.com/larpcity/larp.git"}
+        }"#;
+        let (mut cfg, needs_save) = parse_config_str(raw).unwrap();
+        assert!(needs_save);
+        // LarpCity stays exactly as it was
+        assert_eq!(cfg.edition, crate::edition::GameEdition::Larp);
+        assert_eq!(cfg.paths.larp_dir, r"C:\Classic");
+        assert_eq!(cfg.build.repo_slug, LARP_REPO_SLUG);
+        assert_eq!(cfg.larp_ws.paths.active_exe_name, "larp-tr.exe");
+        // Larp-Ayran: its own folder, no source checkout, copy of the game folder, release tracking defaults
+        assert!(crate::edition::same_dir(&cfg.ayran_ws.paths.larp_dir, &crate::edition::default_ayran_runtime()));
+        assert!(!crate::edition::same_dir(&cfg.ayran_ws.paths.larp_dir, r"C:\Classic"));
+        assert!(cfg.ayran_ws.paths.source_dir.is_empty());
+        assert_eq!(cfg.ayran_ws.paths.game_dir, r"D:\Game");
+        assert_eq!(cfg.ayran.repo, crate::release_track::AYRAN_REPO);
+        assert!(cfg.ayran.installed_tag.is_empty());
+        assert!(!cfg.ayran_ws.build.auto_check_updates);
+
+        cfg.activate(crate::edition::GameEdition::Ayran);
+        assert_eq!(cfg.edition, crate::edition::GameEdition::Ayran);
+        assert!(crate::edition::same_dir(&cfg.paths.larp_dir, &crate::edition::default_ayran_runtime()));
+        assert!(!cfg.build_env_map(false).contains_key(NEVER_PASSED_ENV));
+        cfg.ayran.installed_tag = "v1.0.0".into();
+        let json = serde_json::to_string(&cfg).unwrap();
+        let (mut back, _) = parse_config_str(&json).unwrap();
+        assert_eq!(back.edition, crate::edition::GameEdition::Ayran);
+        assert_eq!(back.ayran.installed_tag, "v1.0.0");
+        assert!(crate::edition::same_dir(&back.paths.larp_dir, &crate::edition::default_ayran_runtime()));
+        back.activate(crate::edition::GameEdition::Larp);
+        assert_eq!(back.paths.larp_dir, r"C:\Classic");
+        assert_eq!(back.paths.active_exe_name, "larp-tr.exe");
+        assert!(back.launch.mfg_unlocker);
+
+        // A Larp-Ayran folder that points at the LarpCity folder is pulled apart.
+        back.ayran_ws.paths.larp_dir = r"C:\Classic".into();
+        assert!(back.separate_stores());
+        assert!(!crate::edition::same_dir(&back.ayran_ws.paths.larp_dir, r"C:\Classic"));
+        // The never-passed frame generation value is stripped from the stored workspace too.
+        back.ayran_ws.launch.frame_generation = "off".into();
+        assert!(back.migrate());
+        assert_eq!(back.ayran_ws.launch.frame_generation, "auto");
+    }
+
+    #[test]
     fn default_env_contains_mfg_and_audio_switches() {
         let cfg = LauncherConfig {
             paths: PathConfig {
@@ -1567,6 +1654,8 @@ mod tests {
             edition: crate::edition::GameEdition::Larp,
             larp_ws: crate::edition::Workspace::default(),
             neo_ws: crate::edition::Workspace::default(),
+            ayran_ws: crate::edition::Workspace::default(),
+            ayran: crate::release_track::TrackConfig::default(),
         };
         let env = cfg.build_env_map(false);
         assert_eq!(env.get("LARP_HOST_NAME").map(String::as_str), Some("victory.exe"));

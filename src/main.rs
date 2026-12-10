@@ -2,11 +2,13 @@
 
 mod app;
 mod archive;
+mod ayran_install;
 mod builder;
 mod config;
 mod edition;
 mod deps;
 mod github;
+mod release_track;
 mod i18n;
 mod installer;
 mod mods;
@@ -15,6 +17,8 @@ mod runner;
 mod winchrome;
 mod theme;
 mod trainer;
+mod tr_yama;
+mod project_import;
 mod kerosene;
 mod optiscaler;
 mod conflicts;

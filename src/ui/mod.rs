@@ -1,3 +1,4 @@
+pub mod ayran_view;
 pub mod build_view;
 pub mod picker;
 pub mod quick_help;
@@ -16,6 +17,7 @@ pub mod sidebar;
 pub mod tools_view;
 pub mod titlebar;
 pub mod tour;
+pub mod tr_yama_card;
 pub mod versions_view;
 
 /// Shorten a long path to its tail so it never runs past the card edge; the full path stays in the tooltip.

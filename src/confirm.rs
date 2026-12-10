@@ -19,6 +19,7 @@ pub const SKIP_RELEASE_DOWNLOAD: &str = "release_download";
 pub const SKIP_LAUNCHER_UPDATE: &str = "launcher_update";
 pub const SKIP_MOD_CHANGE: &str = "mod_change";
 pub const SKIP_KEROSENE: &str = "kerosene_install";
+pub const SKIP_AYRAN_INSTALL: &str = "ayran_install";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModKind {
@@ -67,6 +68,8 @@ pub enum ConfirmAction {
     InstallActivateRelease { rel: GhRelease, launch_after: bool },
     /// Download a release into the store only.
     DownloadRelease(GhRelease),
+    /// Larp-Ayran: download, verify and install a release (never builds).
+    InstallAyran(GhRelease),
     /// Activate an installed release or the stored source build.
     Activate { target: Target, launch_after: bool },
     /// Delete a downloaded release from the store.
@@ -79,6 +82,12 @@ pub enum ConfirmAction {
     /// Trainer / Kerosene / OptiScaler install, enable, disable.
     ModTool { kind: ModKind, op: ModOp },
     MigratePatch,
+    /// Turkish patch from emretascii/gta6-tr-yama into the active project's mods\. `replace_existing`: a different (Sirius) patch is there.
+    InstallTrYama { replace_existing: bool },
+    /// Copy the LarpCity saves into an empty Larp-Ayran saves folder.
+    ImportAyranSaves,
+    /// Copy a shader / pipeline cache (source = its cache folder) into Larp-Ayran; replace = move Ayran's own to cache-backup first.
+    ImportAyranCache { source: std::path::PathBuf, replace: bool },
     RestoreSaves(String),
     SaveEditorWrite(SaveWrite),
     DeleteArchive(String),
@@ -405,6 +414,69 @@ pub fn request_for_migrate_patch() -> ConfirmRequest {
     .confirm_label(tr("Taşı"))
 }
 
+pub fn request_for_tr_yama(tag: &str, replace_existing: bool, edition_label: &str) -> ConfirmRequest {
+    let body = if replace_existing {
+        tf!(
+            "{0} projesinin mods\\ klasöründe başka bir Türkçe yama (Sirius) var. Önce mevcut winmm.dll ve siriusceviri.com.bin dosyaları mods\\patch-backup\\ içine kopyalanır (yedek), sonra yeni yama (winmm.dll + tr_yama\\) mods\\ içine yazılır. Hiçbir dosya silinmez.",
+            edition_label
+        )
+    } else {
+        tf!(
+            "{0} sürümü indirilir, SHA-256 ile doğrulanır ve {1} projesinin mods\\ klasörüne kurulur (winmm.dll + tr_yama\\). Kayıtlara, shader önbelleğine ve bin\\ içindeki exe'ye dokunulmaz.",
+            tag,
+            edition_label
+        )
+    };
+    ConfirmRequest::new(
+        ConfirmAction::InstallTrYama { replace_existing },
+        tf!("Türkçe yama {0} kurulsun mu?", tag),
+        body,
+    )
+    .confirm_label(if replace_existing { tr("Yedekle ve kur") } else { tr("İndir ve kur") })
+}
+
+pub fn request_for_import_saves(files: usize, bytes: u64) -> ConfirmRequest {
+    ConfirmRequest::new(
+        ConfirmAction::ImportAyranSaves,
+        tr("LarpCity kayıtları Larp-Ayran'a kopyalansın mı?"),
+        tf!(
+            "LarpCity'deki {0} kayıt dosyası ({1}) Larp-Ayran'ın boş kayıt klasörüne kopyalanır. LarpCity'deki asıllar yalnızca okunur; taşınmaz, değiştirilmez, silinmez. Larp-Ayran'da dosya varsa üzerine yazılmaz.",
+            files,
+            crate::saves::human_bytes(bytes)
+        ),
+    )
+    .confirm_label(tr("Kopyala"))
+}
+
+pub fn request_for_import_cache(label: &str, files: usize, bytes: u64, replace: bool, source: std::path::PathBuf) -> ConfirmRequest {
+    let size = crate::saves::human_bytes(bytes);
+    if replace {
+        ConfirmRequest::new(
+            ConfirmAction::ImportAyranCache { source, replace },
+            tf!("{0} önbelleği kullanılsın mı?", label),
+            tf!(
+                "{0} içindeki cache\\shaders ve cache\\pipelines ({1} dosya, {2}) Larp-Ayran'a kopyalanır. Larp-Ayran'ın şu anki shader / pipeline önbelleği silinmez: cache-backup\\<tarih> klasörüne taşınır. Önce kopya doğrulanır, sorun olursa hiçbir şey değişmez. Kaynak önbellek yalnızca okunur. Oyun kapalı olmalı.",
+                label,
+                files,
+                size
+            ),
+        )
+        .confirm_label(tr("Yedekle ve kullan"))
+    } else {
+        ConfirmRequest::new(
+            ConfirmAction::ImportAyranCache { source, replace },
+            tf!("{0} önbelleği Larp-Ayran'a kopyalansın mı?", label),
+            tf!(
+                "{0} içindeki cache\\shaders ve cache\\pipelines ({1} dosya, {2}) Larp-Ayran'ın boş önbelleğine kopyalanır. Bağlantı (junction) kurulmaz: iki proje aynı önbelleğe yazmaz. Kaynak önbellek değişmez.",
+                label,
+                files,
+                size
+            ),
+        )
+        .confirm_label(tr("Kopyala"))
+    }
+}
+
 pub fn request_for_restore_saves(name: String) -> ConfirmRequest {
     ConfirmRequest::new(
         ConfirmAction::RestoreSaves(name.clone()),
@@ -443,6 +515,21 @@ pub fn request_for_restore_archive(id: String) -> ConfirmRequest {
     )
     .skippable(SKIP_VERSION_SWITCH)
     .confirm_label(tr("Etkinleştir"))
+}
+
+pub fn request_for_ayran_install(rel: GhRelease, reinstall: bool, size: Option<u64>) -> ConfirmRequest {
+    let tag = rel.tag_name.clone();
+    let mut req = ConfirmRequest::new(
+        ConfirmAction::InstallAyran(rel),
+        tf!("Larp-Ayran {0} kurulsun mu?", tag),
+        tr("Paket indirilir, doğrulanır ve Larp-Ayran klasörüne kurulur. Mevcut exe önce arşive alınır. Kayıtlar, ayarlar, shader önbelleği, mods ve winmm.dll'e dokunulmaz. LarpCity klasörü değişmez."),
+    )
+    .skippable(SKIP_AYRAN_INSTALL)
+    .confirm_label(if reinstall { tr("Yeniden kur") } else { tr("İndir ve kur") });
+    if let Some(s) = size.filter(|s| *s > 0) {
+        req = req.estimate(tf!("Paket boyutu: {0}", crate::archive::format_bytes(s)));
+    }
+    req
 }
 
 pub fn request_for_legacy_move(count: usize) -> ConfirmRequest {
@@ -500,6 +587,10 @@ pub fn execute(app: &mut LarpLauncherApp, ctx: &egui::Context, action: ConfirmAc
             }
         }
         ConfirmAction::DownloadRelease(rel) => crate::ui::larp_versions_view::start_download(app, rel),
+        ConfirmAction::InstallAyran(rel) => {
+            crate::ui::ayran_view::start_install(app, rel);
+            app.active_tab = NavTab::Build;
+        }
         ConfirmAction::Activate { target, launch_after } => {
             let tag = match &target {
                 Target::Release(t) => Some(t.clone()),
@@ -539,6 +630,11 @@ pub fn execute(app: &mut LarpLauncherApp, ctx: &egui::Context, action: ConfirmAc
             } else {
                 app.mods.start_migrate(app.config.paths.clone());
             }
+        }
+        ConfirmAction::InstallTrYama { replace_existing } => crate::ui::tr_yama_card::start_install(app, replace_existing),
+        ConfirmAction::ImportAyranSaves => crate::project_import::start_import(app, crate::project_import::What::Saves, None, false),
+        ConfirmAction::ImportAyranCache { source, replace } => {
+            crate::project_import::start_import(app, crate::project_import::What::Cache, Some(source), replace)
         }
         ConfirmAction::RestoreSaves(name) => crate::ui::extras_ui::start_restore_saves(app, name),
         ConfirmAction::SaveEditorWrite(kind) => app.save_editor.approve_write(kind),

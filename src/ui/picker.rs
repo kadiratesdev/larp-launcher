@@ -1,4 +1,4 @@
-//! Startup screen for the two projects and the standalone save editor.
+//! Startup screen for the three projects (Larp-Ayran first) and the standalone save editor.
 //!
 //! Width is taken once from the window and never from `available_width()` inside
 //! the scroll contents. Sizing cards from the live available width made the
@@ -16,28 +16,43 @@ const CARD_H: f32 = 300.0;
 const SAVE_CARD_H: f32 = 76.0;
 const GAP: f32 = 18.0;
 
+/// Larp-Ayran (release-only, the user's own fork) comes first.
+const ORDER: [GameEdition; 3] = [GameEdition::Ayran, GameEdition::Larp, GameEdition::Neo];
+
 struct Row {
-    two_col: bool,
+    cols: usize,
+    rows: usize,
     card_w: f32,
     row_w: f32,
 }
 
 fn row_for(view_w: f32) -> Row {
     let usable = (view_w - 56.0).max(280.0);
-    let two_col = usable >= 720.0;
-    let card_w = if two_col {
-        ((usable.min(880.0)) - GAP) * 0.5
+    let cols = if usable >= 1080.0 {
+        3
+    } else if usable >= 720.0 {
+        2
     } else {
-        usable.min(440.0)
+        1
     };
-    let row_w = if two_col { card_w * 2.0 + GAP } else { card_w };
-    Row { two_col, card_w, row_w }
+    let total = usable.min(match cols {
+        3 => 1240.0,
+        2 => 880.0,
+        _ => 440.0,
+    });
+    let gaps = GAP * (cols as f32 - 1.0);
+    let card_w = if cols == 1 { total } else { (total - gaps) / cols as f32 };
+    let row_w = card_w * cols as f32 + gaps;
+    Row { cols, rows: ORDER.len().div_ceil(cols), card_w, row_w }
+}
+
+fn cards_height(row: &Row) -> f32 {
+    CARD_H * row.rows as f32 + GAP * (row.rows as f32 - 1.0)
 }
 
 fn block_height(view_w: f32) -> f32 {
     let row = row_for(view_w);
-    let cards = if row.two_col { CARD_H } else { CARD_H * 2.0 + GAP };
-    HEADER_H + 12.0 + cards + GAP + SAVE_CARD_H
+    HEADER_H + 12.0 + cards_height(&row) + GAP + SAVE_CARD_H
 }
 
 pub fn show_picker(app: &mut LarpLauncherApp, ctx: &egui::Context) {
@@ -69,28 +84,23 @@ pub fn show_picker(app: &mut LarpLauncherApp, ctx: &egui::Context) {
 
                     ui.add_space(12.0);
                     let row = row_for(content_w);
-                    let cards_h = if row.two_col { CARD_H } else { CARD_H * 2.0 + GAP };
+                    let cards_h = cards_height(&row);
                     let (slot, _) = ui.allocate_exact_size(Vec2::new(content_w, cards_h), Sense::hover());
                     let x = slot.center().x - row.row_w * 0.5;
-                    let larp = Rect::from_min_size(Pos2::new(x, slot.top()), Vec2::new(row.card_w, CARD_H));
-                    let neo = if row.two_col {
-                        Rect::from_min_size(
-                            Pos2::new(x + row.card_w + GAP, slot.top()),
-                            Vec2::new(row.card_w, CARD_H),
-                        )
-                    } else {
-                        Rect::from_min_size(
-                            Pos2::new(x, slot.top() + CARD_H + GAP),
-                            Vec2::new(row.card_w, CARD_H),
-                        )
-                    };
 
                     let mut picked = None;
-                    if project_card(ui, app, GameEdition::Larp, larp) {
-                        picked = Some(GameEdition::Larp);
-                    }
-                    if project_card(ui, app, GameEdition::Neo, neo) {
-                        picked = Some(GameEdition::Neo);
+                    for (i, edition) in ORDER.into_iter().enumerate() {
+                        let (col, line) = (i % row.cols, i / row.cols);
+                        let rect = Rect::from_min_size(
+                            Pos2::new(
+                                x + col as f32 * (row.card_w + GAP),
+                                slot.top() + line as f32 * (CARD_H + GAP),
+                            ),
+                            Vec2::new(row.card_w, CARD_H),
+                        );
+                        if project_card(ui, app, edition, rect) {
+                            picked = Some(edition);
+                        }
                     }
                     ui.add_space(GAP);
                     let (save_slot, _) = ui.allocate_exact_size(Vec2::new(content_w, SAVE_CARD_H), Sense::hover());
@@ -158,9 +168,14 @@ fn project_card(ui: &mut egui::Ui, app: &LarpLauncherApp, edition: GameEdition, 
     let ws = match edition {
         GameEdition::Larp => &app.config.larp_ws,
         GameEdition::Neo => &app.config.neo_ws,
+        GameEdition::Ayran => &app.config.ayran_ws,
     };
     let last = app.config.edition == edition;
-    let accent = if edition.is_neo() { pal::INFO } else { pal::ACCENT };
+    let accent = match edition {
+        GameEdition::Neo => pal::INFO,
+        GameEdition::Ayran => pal::VIOLET,
+        GameEdition::Larp => pal::ACCENT,
+    };
     let response = ui.interact(rect, egui::Id::new(("project_card", edition.label())), Sense::click());
     let hot = response.hovered() || response.is_pointer_button_down_on();
     let painter = ui.painter();
@@ -200,6 +215,14 @@ fn project_card(ui: &mut egui::Ui, app: &LarpLauncherApp, edition: GameEdition, 
             Align2::CENTER_CENTER,
             "C++",
             bold_font(16.0),
+            accent,
+        );
+    } else if edition.is_ayran() {
+        painter.text(
+            mark.center(),
+            Align2::CENTER_CENTER,
+            "AY",
+            bold_font(18.0),
             accent,
         );
     } else {
@@ -263,7 +286,13 @@ fn project_card(ui: &mut egui::Ui, app: &LarpLauncherApp, edition: GameEdition, 
     );
 
     path_row(ui, rect, 170.0, tr("Klasör:"), &ws.paths.larp_dir);
-    path_row(ui, rect, 214.0, tr("Kaynak:"), &ws.paths.source_dir);
+    if edition.is_ayran() {
+        let installed = app.config.ayran.installed_tag.as_str();
+        let shown = if installed.is_empty() { tr("kurulu değil") } else { installed };
+        path_row(ui, rect, 214.0, tr("Kurulu sürüm:"), shown);
+    } else {
+        path_row(ui, rect, 214.0, tr("Kaynak:"), &ws.paths.source_dir);
+    }
 
     let btn = Rect::from_min_size(
         Pos2::new(rect.left() + 16.0, rect.bottom() - 58.0),

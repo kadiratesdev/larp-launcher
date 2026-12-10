@@ -1,6 +1,7 @@
-//! Two independent projects: LarpCity (`larpcity/larp`, Rust) and LarpCity Neo
-//! (`larpcity/larpcity-neo`, C++). Each has its own folder, source checkout,
-//! launch settings and archive. The launcher asks which one to open at startup.
+//! Three independent projects: Larp-Ayran (`kadiratesdev/larp-ayran`, release-only), LarpCity
+//! (`larpcity/larp`, Rust) and LarpCity Neo (`larpcity/larpcity-neo`, C++). Each has its own
+//! folder, launch settings and archive. LarpCity and Neo build from source; Larp-Ayran never does,
+//! it only tracks, downloads and installs releases. The launcher asks which one to open at startup.
 
 use crate::config::{
     BuildConfig, BuildProfile, ConsoleMode, ExtrasConfig, LaunchConfig, NamedProfile, PathConfig,
@@ -15,12 +16,16 @@ use std::path::{Path, PathBuf};
 
 pub const NEO_REPO_URL: &str = "https://github.com/larpcity/larpcity-neo.git";
 pub const NEO_REPO_SLUG: &str = "larpcity/larpcity-neo";
+pub const AYRAN_REPO_SLUG: &str = crate::release_track::AYRAN_REPO;
+pub const AYRAN_REPO_URL: &str = "https://git.gtahub.st/kadiratesdev/larp-ayran.git";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GameEdition {
     Larp,
     Neo,
+    /// The user's own larp fork: release tracking only, no source build.
+    Ayran,
 }
 
 impl Default for GameEdition {
@@ -38,9 +43,25 @@ impl GameEdition {
         matches!(self, Self::Larp)
     }
 
+    pub fn is_ayran(self) -> bool {
+        matches!(self, Self::Ayran)
+    }
+
+    /// A project that is never built from source: it only follows releases.
+    pub fn is_release_only(self) -> bool {
+        matches!(self, Self::Ayran)
+    }
+
+    /// Only LarpCity itself uses the larpcity/larp release manager ("Oyun sürümleri"), update alerts
+    /// and the quick start card. Neo and Larp-Ayran keep their own folders and release sources.
+    pub fn uses_larpcity_releases(self) -> bool {
+        matches!(self, Self::Larp)
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "neo" | "larpcity-neo" | "cpp" => Some(Self::Neo),
+            "ayran" | "larp-ayran" => Some(Self::Ayran),
             "larp" | "classic" | "rust" => Some(Self::Larp),
             _ => None,
         }
@@ -50,6 +71,7 @@ impl GameEdition {
         match self {
             Self::Larp => "LarpCity",
             Self::Neo => "LarpCity Neo",
+            Self::Ayran => "Larp-Ayran",
         }
     }
 
@@ -57,6 +79,7 @@ impl GameEdition {
         match self {
             Self::Larp => tr("Rust sürümü. larpcity/larp. Modlar, Türkçe yama ve resmi sürüm arşivi bu projededir."),
             Self::Neo => tr("Deneysel C++ sürümü. larpcity/larpcity-neo. Yalnızca kendi LarpNeo klasörü. Windows, NVIDIA."),
+            Self::Ayran => tr("Kendi forkumuz. Derleme yok: yayınlanan sürümü takip eder, indirir ve kurar. larpcity ile uyumlu."),
         }
     }
 
@@ -133,6 +156,40 @@ impl Workspace {
         cfg.extras = self.extras.clone();
     }
 
+    /// Larp-Ayran: same engine and launch options as LarpCity, so the settings start as a copy of the
+    /// LarpCity project (the user's tuned values), but with its own folder, archive, cache and saves,
+    /// and no source checkout. Nothing is ever shared with the LarpCity folder.
+    pub fn ayran(larp: &Workspace) -> Self {
+        let mut paths = PathConfig::default();
+        paths.larp_dir = default_ayran_runtime();
+        paths.source_dir.clear();
+        paths.game_dir = larp.paths.game_dir.clone();
+        paths.log_file_name = larp.paths.log_file_name.clone();
+        paths.active_exe_name = crate::config::detect_game_exe_name(&paths.bin_dir(), "");
+        let mut launch = larp.launch.clone();
+        launch.frame_generation = "auto".to_string();
+        launch.custom_env.retain(|c| !c.key.trim().eq_ignore_ascii_case(crate::config::NEVER_PASSED_ENV));
+        let mut profiles = larp.profiles.clone();
+        for p in &mut profiles {
+            p.launch.frame_generation = "auto".to_string();
+            p.launch.custom_env.retain(|c| !c.key.trim().eq_ignore_ascii_case(crate::config::NEVER_PASSED_ENV));
+        }
+        let mut build = BuildConfig::default();
+        build.repo_url = AYRAN_REPO_URL.to_string();
+        build.repo_slug = AYRAN_REPO_SLUG.to_string();
+        build.branch = "main".to_string();
+        build.pr_number.clear();
+        build.auto_check_updates = false;
+        Self {
+            paths,
+            build,
+            launch,
+            active_profile_name: larp.active_profile_name.clone(),
+            profiles,
+            extras: larp.extras.clone(),
+        }
+    }
+
     pub fn neo(game_dir: &str) -> Self {
         let launch = neo_launch();
         let mut series_x = launch.clone();
@@ -154,6 +211,12 @@ impl Workspace {
 pub fn default_neo_runtime() -> String {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join("LarpNeo").to_string_lossy().to_string()
+}
+
+/// Larp-Ayran's own runtime folder, never the LarpCity one.
+pub fn default_ayran_runtime() -> String {
+    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("Larp-Ayran").to_string_lossy().to_string()
 }
 
 pub fn default_neo_source() -> String {

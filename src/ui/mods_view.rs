@@ -129,6 +129,9 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ui.add_space(10.0);
 
             crate::ui::extras_ui::mod_profiles_card(app, ui);
+
+            crate::ui::tr_yama_card::card_ui(app, ui);
+            ui.add_space(10.0);
             ui.add_space(10.0);
 
             // 2. Installed mods
@@ -392,7 +395,7 @@ fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.add_space(4.0);
         muted(
             ui,
-            tr("Oyun içi trainer menüsü: F8 ile açılır (kol: RB + D-pad sol). Araç spawn, teleport, god mode, silah, korumalar, ESP, polis/aranma ve daha fazlası. Resmî GitHub sürümünden indirilir, SHA-256 ile doğrulanır ve mods\\worldsmith.dll olarak konur; larp açılışta kendisi yükler."),
+            tr("Oyun içi trainer menüsü: F8 ile açılır (kol: RB + D-pad sol). Araç spawn, teleport, god mode, silah, korumalar, ESP, polis/aranma ve daha fazlası. GTAHub (git.gtahub.st) WorldSmith sürümünden indirilir, SHA-256 ile doğrulanır ve mods\\worldsmith.dll olarak konur; larp açılışta kendisi yükler."),
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
@@ -421,7 +424,7 @@ fn trainer_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
             if ui.add_enabled(!app.trainer.checking, egui::Button::new(tr("Güncellemeyi denetle"))).clicked() {
                 act = Some(T::Check);
             }
-            if ui.button("GitHub").clicked() {
+            if ui.button(tr("Sürüm sayfası")).clicked() {
                 let _ = open::that(trainer::PAGE);
             }
         });

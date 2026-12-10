@@ -262,6 +262,12 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     .font(body_font(12.0))
                     .color(pal::TEXT_SECONDARY),
             );
+        } else if app.config.edition.is_ayran() {
+            ui.label(
+                egui::RichText::new(tr("Bu dizinler yalnızca Larp-Ayran'a aittir. Kaynak klasörü yok: Larp-Ayran derlenmez, sürümü Sürüm takibi sayfasından kurulur."))
+                    .font(body_font(12.0))
+                    .color(pal::TEXT_SECONDARY),
+            );
         }
         ui.add_space(8.0);
 
@@ -302,7 +308,13 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     }
                     status_pill(
                         ui,
-                        if exe_ok { tr("Mevcut") } else { tr("Derlenmeyi Bekliyor") },
+                        if exe_ok {
+                            tr("Mevcut")
+                        } else if app.config.edition.is_release_only() {
+                            tr("Kurulumu Bekliyor")
+                        } else {
+                            tr("Derlenmeyi Bekliyor")
+                        },
                         if exe_ok { pal::MINT } else { pal::GOLD },
                     );
                     ui.add(
@@ -323,13 +335,15 @@ fn show_directories_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                     tr("Boş = <Larp>\\bin\\larp-archive"),
                     None,
                 );
-                changed |= dir_picker_row(
-                    ui,
-                    tr("Git Kaynak Kod Klasörü:"),
-                    &mut app.config.paths.source_dir,
-                    &tf!("Örn: {0}", r"%LOCALAPPDATA%\Larp-Launcher\repo"),
-                    None,
-                );
+                if !app.config.edition.is_release_only() {
+                    changed |= dir_picker_row(
+                        ui,
+                        tr("Git Kaynak Kod Klasörü:"),
+                        &mut app.config.paths.source_dir,
+                        &tf!("Örn: {0}", r"%LOCALAPPDATA%\Larp-Launcher\repo"),
+                        None,
+                    );
+                }
 
                 ui.label(tr("Log Dosyası Adı:"));
                 ui.horizontal(|ui| {
