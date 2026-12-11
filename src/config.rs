@@ -410,6 +410,7 @@ pub struct LaunchConfig {
     pub audio_noalloc: bool,
     pub denormals: String,
     pub placed_normal: bool,
+    pub texheap_compact: bool,
     pub ownerless_views: String,
     pub keep_drawn_pipelines: bool,
     pub keep_graphics_pipelines: bool,
@@ -493,6 +494,7 @@ impl Default for LaunchConfig {
             audio_noalloc: true,
             denormals: "flush".to_string(),
             placed_normal: true,
+            texheap_compact: false,
             ownerless_views: "1048576".to_string(),
             keep_drawn_pipelines: true,
             keep_graphics_pipelines: false,
@@ -1138,6 +1140,10 @@ impl LauncherConfig {
         if l.placed_normal {
             env.insert("LARP_PLACED_NORMAL".to_string(), "1".to_string());
         }
+        // The game compacts unless told "0", so OFF has to be passed explicitly.
+        if !l.texheap_compact {
+            env.insert("LARP_TEXHEAP_COMPACT".to_string(), "0".to_string());
+        }
         if !l.ownerless_views.trim().is_empty() {
             env.insert(
                 "LARP_OWNERLESS_VIEWS".to_string(),
@@ -1486,6 +1492,7 @@ fn apply_imported_env_var(key: &str, val: &str, launch: &mut LaunchConfig) {
         "LARP_AUDIO_NOALLOC" => launch.audio_noalloc = is_truthy(val),
         "LARP_DENORMALS" => launch.denormals = val.to_string(),
         "LARP_PLACED_NORMAL" => launch.placed_normal = is_truthy(val),
+        "LARP_TEXHEAP_COMPACT" => launch.texheap_compact = is_truthy(val),
         "LARP_OWNERLESS_VIEWS" => launch.ownerless_views = val.to_string(),
         "LARP_KEEP_DRAWN_PIPELINES" => launch.keep_drawn_pipelines = is_truthy(val),
         "LARP_KEEP_GRAPHICS_PIPELINES" => launch.keep_graphics_pipelines = is_truthy(val),
@@ -1616,6 +1623,7 @@ mod tests {
         assert_eq!(cfg.edition, crate::edition::GameEdition::Ayran);
         assert!(crate::edition::same_dir(&cfg.paths.larp_dir, &crate::edition::default_ayran_runtime()));
         assert!(!cfg.build_env_map(false).contains_key(NEVER_PASSED_ENV));
+        assert_eq!(cfg.build_env_map(false).get("LARP_TEXHEAP_COMPACT").map(String::as_str), Some("0"));
         cfg.ayran.installed_tag = "v1.0.0".into();
         let json = serde_json::to_string(&cfg).unwrap();
         let (mut back, _) = parse_config_str(&json).unwrap();
@@ -1672,6 +1680,7 @@ mod tests {
         assert_eq!(env.get("LARP_AUDIO_NOALLOC").map(String::as_str), Some("1"));
         assert_eq!(env.get("LARP_DENORMALS").map(String::as_str), Some("flush"));
         assert_eq!(env.get("LARP_OWNERLESS_VIEWS").map(String::as_str), Some("1048576"));
+        assert_eq!(env.get("LARP_TEXHEAP_COMPACT").map(String::as_str), Some("0"));
 
         let args = cfg.build_cli_args(false);
         assert_eq!(args[0], "run");
@@ -1735,6 +1744,28 @@ $p = Start-Process -FilePath (Join-Path $bin 'larp-tr.exe') -ArgumentList $args_
         assert_eq!(paths.log_file_name, "play-custom.log");
         assert_eq!(launch.ownerless_views, "2097152");
         assert!(launch.custom_env.iter().any(|c| c.key == "LARP_CUSTOM_FUTURE" && c.value == "42"));
+    }
+
+    #[test]
+    fn texheap_compact_is_off_by_default_and_checkbox_turns_it_on() {
+        let mut cfg = LauncherConfig::default();
+        assert!(!cfg.launch.texheap_compact);
+        assert_eq!(cfg.build_env_map(false).get("LARP_TEXHEAP_COMPACT").map(String::as_str), Some("0"));
+        cfg.launch.texheap_compact = true;
+        for preload in [false, true] {
+            assert!(cfg.build_env_map(preload).get("LARP_TEXHEAP_COMPACT").is_none());
+        }
+
+        let mut launch = LaunchConfig::default();
+        apply_imported_env_var("LARP_TEXHEAP_COMPACT", "1", &mut launch);
+        assert!(launch.texheap_compact);
+        apply_imported_env_var("LARP_TEXHEAP_COMPACT", "0", &mut launch);
+        assert!(!launch.texheap_compact);
+        assert!(launch.custom_env.iter().all(|c| c.key != "LARP_TEXHEAP_COMPACT"));
+
+        // Configs saved before the field existed load with compaction off.
+        let old: LaunchConfig = serde_json::from_str(r#"{"placed_normal": true}"#).unwrap();
+        assert!(!old.texheap_compact);
     }
 
     fn exe_tmp(tag: &str) -> std::path::PathBuf {

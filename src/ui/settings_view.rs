@@ -1143,6 +1143,12 @@ fn show_audio_memory_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                 tr("LARP_PLACED_NORMAL=1 — Placed-view bellek sızıntısı koruması (#825)"),
             )
             .changed();
+        changed |= ui
+            .checkbox(
+                &mut l.texheap_compact,
+                tr("LARP_TEXHEAP_COMPACT=1 — Doku heap sıkıştırması (VRAM azsa açın; varsayılan kapalı, hazırlık takılmalarını önler)"),
+            )
+            .changed();
 
         ui.add_space(6.0);
         egui::Grid::new("audio_mem_grid")
