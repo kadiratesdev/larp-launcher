@@ -189,6 +189,11 @@ fn abs_of(p: &PathConfig, rel: &str) -> PathBuf {
     p.larp_path().join(rel.replace('\\', "/"))
 }
 
+/// Status paths: cached by size + mtime, so a rescan does not re-read whole files.
+fn sha_file_cached(path: &Path) -> Option<String> {
+    crate::patch::sha_file(path).ok()
+}
+
 fn sha_file(path: &Path) -> Option<String> {
     let mut f = BufReader::new(File::open(path).ok()?);
     let mut h = Sha256::new();
@@ -368,7 +373,7 @@ pub fn status(p: &PathConfig, no_mods: bool, mfg_option_on: bool) -> XeStatus {
             let f = abs_of(p, &e.rel);
             if !f.is_file() {
                 st.missing.push(e.rel.clone());
-            } else if sha_file(&f).as_deref() != Some(e.sha256.as_str()) {
+            } else if sha_file_cached(&f).as_deref() != Some(e.sha256.as_str()) {
                 st.modified.push(e.rel.clone());
             }
         }
@@ -1081,6 +1086,7 @@ pub struct XeUi {
     last_check: Option<Instant>,
     checked_once: bool,
     status_at: Option<Instant>,
+    status_job: crate::bgstatus::Pending<XeStatus>,
     tx: Option<Sender<Msg>>,
     rx: Option<Receiver<Msg>>,
 }
@@ -1163,9 +1169,13 @@ impl XeUi {
                 }
             }
         }
-        if refresh || self.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
-            self.status = status(p, no_mods, mfg_option_on);
+        if let Some(s) = self.status_job.take() {
+            self.status = s;
             self.status_at = Some(Instant::now());
+        }
+        if self.status_job.want(refresh, self.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3))) {
+            let pc = p.clone();
+            self.status_job.start(move || status(&pc, no_mods, mfg_option_on));
         }
         toast
     }

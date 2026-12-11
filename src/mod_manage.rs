@@ -19,7 +19,7 @@ const WINMM: &str = "winmm.dll";
 const TR_DATA: &str = "tr_yama";
 const STATE_FILE: &str = "mod-actions.json";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReadyMod {
     TrYama,
     Mfg,
@@ -182,7 +182,86 @@ fn xe_disabled_marker(p: &PathConfig) -> PathBuf {
     mods::disabled_dir(p).join("xemfg")
 }
 
+const ALL_MODS: [ReadyMod; 6] = [ReadyMod::TrYama, ReadyMod::Mfg, ReadyMod::Trainer, ReadyMod::Kerosene, ReadyMod::OptiScaler, ReadyMod::XeMfg];
+#[cfg(not(test))]
+const PRESENCE_TTL: std::time::Duration = std::time::Duration::from_millis(2500);
+
+#[cfg(not(test))]
+struct CacheEntry {
+    at: std::time::Instant,
+    val: Presence,
+    inflight: bool,
+}
+
+#[cfg(not(test))]
+type PresenceCache = std::sync::Mutex<std::collections::HashMap<(String, ReadyMod), CacheEntry>>;
+
+#[cfg(not(test))]
+fn presence_cache() -> &'static PresenceCache {
+    static C: std::sync::OnceLock<PresenceCache> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Is the mod present / disabled? Called from the render path, so it never touches the disk
+/// there: it returns the last known answer and refreshes it on a worker thread every few
+/// seconds (and right after invalidate()). Logic that must be exact uses presence_uncached.
 pub fn presence(p: &PathConfig, m: ReadyMod) -> Presence {
+    #[cfg(test)]
+    {
+        presence_uncached(p, m)
+    }
+    #[cfg(not(test))]
+    {
+        let key = (p.larp_path().to_string_lossy().to_string(), m);
+        let mut start = false;
+        let out = {
+            let mut c = presence_cache().lock().unwrap_or_else(|e| e.into_inner());
+            match c.get_mut(&key) {
+                Some(e) => {
+                    if e.at.elapsed() > PRESENCE_TTL && !e.inflight {
+                        e.inflight = true;
+                        start = true;
+                    }
+                    e.val
+                }
+                None => {
+                    c.insert(key.clone(), CacheEntry { at: std::time::Instant::now(), val: Presence::Absent, inflight: true });
+                    start = true;
+                    Presence::Absent
+                }
+            }
+        };
+        if start {
+            let pc = p.clone();
+            crate::bgstatus::spawn_tracked(move || {
+                let v = presence_uncached(&pc, m);
+                let mut c = presence_cache().lock().unwrap_or_else(|e| e.into_inner());
+                c.insert(key, CacheEntry { at: std::time::Instant::now(), val: v, inflight: false });
+            });
+        }
+        out
+    }
+}
+
+/// Mark every cached answer stale (after any action): the next frame starts a refresh.
+pub fn invalidate() {
+    #[cfg(not(test))]
+    {
+        let mut c = presence_cache().lock().unwrap_or_else(|e| e.into_inner());
+        for e in c.values_mut() {
+            e.at = std::time::Instant::now() - PRESENCE_TTL - std::time::Duration::from_millis(1);
+        }
+    }
+}
+
+/// Fill the cache at startup so the Modlar page opens with the right badges.
+pub fn prewarm(p: &PathConfig) {
+    for m in ALL_MODS {
+        let _ = presence(p, m);
+    }
+}
+
+pub fn presence_uncached(p: &PathConfig, m: ReadyMod) -> Presence {
     match m {
         ReadyMod::TrYama => {
             if tr_active(p).is_file() {
@@ -249,7 +328,7 @@ pub fn view_folder(p: &PathConfig, m: ReadyMod) -> PathBuf {
         if let Some(f) = mfg_active_files(p).first() {
             return f.parent().map(Path::to_path_buf).unwrap_or_else(|| mods::mods_mfg_dir(p));
         }
-        if presence(p, m) == Presence::Disabled {
+        if presence_uncached(p, m) == Presence::Disabled {
             return mfg_disabled_dir(p);
         }
         return mods::mods_mfg_dir(p);

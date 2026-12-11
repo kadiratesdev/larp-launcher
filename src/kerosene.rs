@@ -127,6 +127,11 @@ fn sha_bytes(b: &[u8]) -> String {
     hex::encode(Sha256::digest(b))
 }
 
+/// Status paths: cached by size + mtime, so a rescan does not re-read whole files.
+fn sha_file_cached(p: &Path) -> Option<String> {
+    crate::patch::sha_file(p).ok()
+}
+
 fn sha_file(p: &Path) -> Option<String> {
     let mut f = File::open(p).ok()?;
     let mut h = Sha256::new();
@@ -794,9 +799,9 @@ pub fn status(p: &crate::config::PathConfig) -> KeroseneStatus {
     st.disabled = !st.active() && disabled_has_modules(p);
     let rec = load_state();
     let files_match = st.active()
-        && sha_file(&xinput).as_deref() == Some(rec.xinput_sha256.as_str())
-        && sha_file(&vice).as_deref() == Some(rec.vicehook_sha256.as_str())
-        && sha_file(&asi).as_deref() == Some(rec.asi_sha256.as_str())
+        && sha_file_cached(&xinput).as_deref() == Some(rec.xinput_sha256.as_str())
+        && sha_file_cached(&vice).as_deref() == Some(rec.vicehook_sha256.as_str())
+        && sha_file_cached(&asi).as_deref() == Some(rec.asi_sha256.as_str())
         && !rec.zip_sha256.is_empty();
     if files_match {
         st.installed_tag = Some(rec.tag);
@@ -845,6 +850,7 @@ pub struct KeroseneUi {
     last_check: Option<Instant>,
     checked_once: bool,
     status_at: Option<Instant>,
+    status_job: crate::bgstatus::Pending<KeroseneStatus>,
     tx: Option<Sender<Msg>>,
     rx: Option<Receiver<Msg>>,
 }
@@ -930,9 +936,13 @@ impl KeroseneUi {
                 }
             }
         }
-        if refresh || self.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
-            self.status = status(p);
+        if let Some(s) = self.status_job.take() {
+            self.status = s;
             self.status_at = Some(Instant::now());
+        }
+        if self.status_job.want(refresh, self.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3))) {
+            let pc = p.clone();
+            self.status_job.start(move || status(&pc));
         }
         toast
     }

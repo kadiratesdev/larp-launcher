@@ -449,7 +449,7 @@ pub fn apply_mod_profile(app: &mut LarpLauncherApp, i: usize) {
     }
 
 pub fn mod_profiles_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
-    let running = app.is_game_running() || crate::patch::process_running(&app.config.paths.active_exe_name);
+    let running = app.is_game_running() || crate::patch::process_running_cached(&app.config.paths.active_exe_name);
     let current = crate::mod_profiles::matching_profile(&app.config.paths, &app.config.extras.mod_profiles).map(|p| p.name.clone());
     let mut action = None;
     card(ui, None, |ui| {
@@ -524,7 +524,7 @@ pub fn saves_tab(app: &mut LarpLauncherApp, ui: &mut Ui) {
     if app.extras.busy() {
         ui.ctx().request_repaint_after(Duration::from_millis(200));
     }
-    let running = app.is_game_running() || crate::patch::process_running(&app.config.paths.active_exe_name);
+    let running = app.is_game_running() || crate::patch::process_running_cached(&app.config.paths.active_exe_name);
     let root = saves::backups_root(&app.config.paths);
     let mut backup_now = false;
     let mut ask_restore = None;
@@ -667,6 +667,17 @@ pub fn settings_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         if !app.extras.discord_status.is_empty() {
             ui.label(RichText::new(&app.extras.discord_status).font(body_font(11.5)).color(pal::TEXT_SECONDARY));
         }
+        ui.add_space(8.0);
+        changed |= ui.checkbox(&mut app.config.extras.close_gui_on_launch, tr("Oyun başlayınca launcher'ı kapat ve bekçiyle geri aç")).changed();
+        ui.add(egui::Label::new(RichText::new(tr("Launcher penceresi oyun açıkken ekran kartı belleği (VRAM) tutmaz. Küçük bir bekçi konsolu oyunu izler; oyun kapanınca launcher aynı proje ile geri açılır. Discord durumu açıkken ya da bir indirme/derleme sürerken launcher açık kalır.")).font(body_font(11.0)).color(pal::TEXT_MUTED)).wrap());
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr("Masaüstüne Oyna kısayolu oluştur")).on_hover_text(tr("Arayüzü açmadan oyunu başlatır (Larp-Launcher.exe --play) ve bekçi olarak bekler.")).clicked() {
+                match crate::watcher::create_desktop_shortcut(app.config.edition) {
+                    Ok(p) => app.push_toast(tf!("Kısayol oluşturuldu: {0}", p.display()), false),
+                    Err(e) => app.push_toast(tf!("Kısayol oluşturulamadı: {0}", e), true),
+                }
+            }
+        });
         if !app.config.extras.confirm_skip.is_empty() {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {

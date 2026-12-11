@@ -22,6 +22,8 @@ mod project_import;
 mod kerosene;
 mod optiscaler;
 mod xemfg;
+mod bgstatus;
+mod watcher;
 mod conflicts;
 mod larp_versions;
 mod saves;
@@ -103,6 +105,21 @@ fn maybe_github_smoke() {
 
 fn main() -> eframe::Result<()> {
     maybe_github_smoke();
+    let cli = watcher::parse_args(&std::env::args().skip(1).collect::<Vec<_>>());
+    match cli.mode {
+        // No window and no GPU: just a console that waits for the game / starts it.
+        watcher::Mode::Watch { .. } => {
+            watcher::run_watch(&cli);
+            return Ok(());
+        }
+        watcher::Mode::Play { .. } => {
+            watcher::run_play(&cli);
+            return Ok(());
+        }
+        watcher::Mode::Gui => {}
+    }
+    watcher::set_startup(cli);
+    watcher::claim_gui();
     let icon = load_app_icon();
     let cfg = config::LauncherConfig::load_or_create();
     let env_size = std::env::var("LARP_WINDOW_SIZE").ok().and_then(|v| {

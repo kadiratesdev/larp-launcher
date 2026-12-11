@@ -220,7 +220,7 @@ fn blocked_reason(app: &LarpLauncherApp) -> Option<String> {
         return Some(r);
     }
     let exe = ai::exe_name_for_install(&app.config.paths);
-    if app.is_game_running() || crate::patch::process_running(&exe) || crate::patch::process_running(&app.config.paths.active_exe_name) {
+    if app.is_game_running() || crate::patch::process_running_cached(&exe) || crate::patch::process_running_cached(&app.config.paths.active_exe_name) {
         return Some(tr("Oyun açıkken sürüm kurulamaz. Önce oyunu kapatın.").to_string());
     }
     None

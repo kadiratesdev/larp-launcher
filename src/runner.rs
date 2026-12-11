@@ -63,6 +63,7 @@ pub fn spawn_game(
     preload_only: bool,
     tx: Sender<GameEvent>,
     stop_flag: Arc<AtomicBool>,
+    detach: bool,
 ) {
     thread::spawn(move || {
         let exe = config.paths.active_exe_path();
@@ -188,9 +189,23 @@ pub fn spawn_game(
             cmd.env(k, v);
         }
 
-        cmd.args(&cli_args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args(&cli_args);
+        if detach {
+            // The launcher window is about to close (watcher takes over): the game writes straight to the
+            // log file instead of a pipe that would break when the launcher exits.
+            let open = || fs::OpenOptions::new().append(true).open(&log_path);
+            match (open(), open()) {
+                (Ok(o), Ok(e)) => {
+                    cmd.stdout(Stdio::from(o)).stderr(Stdio::from(e));
+                }
+                _ => {
+                    let _ = tx.send(GameEvent::Error(tf!("Log dosyası açılamadı ({0})", log_path.display())));
+                    return;
+                }
+            }
+        } else {
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -253,7 +268,7 @@ pub fn spawn_game(
             }
             match child.try_wait() {
                 Ok(Some(status)) => break status.code(),
-                Ok(None) => thread::sleep(Duration::from_millis(120)),
+                Ok(None) => thread::sleep(Duration::from_millis(if detach { 1500 } else { 120 })),
                 Err(_) => break None,
             }
         };

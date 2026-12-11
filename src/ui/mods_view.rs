@@ -150,11 +150,13 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
                     muted(ui, tr("mods\\ içinde mod yok. Oyun her zamanki gibi açılır."));
                 }
                 for m in &report.mods {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(&m.file_name).font(mono_font(12.5)).color(if m.enabled { pal::TEXT_PRIMARY } else { pal::TEXT_MUTED }));
-                        ui.label(egui::RichText::new(m.kind.label()).font(body_font(11.5)).color(pal::TEXT_SECONDARY));
-                        ui.label(egui::RichText::new(format_bytes(m.size)).font(body_font(11.0)).color(pal::TEXT_MUTED));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        // Line 1: name, kind, size, badge. Line 2: the action row at full width.
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(&m.file_name).font(mono_font(12.5)).color(if m.enabled { pal::TEXT_PRIMARY } else { pal::TEXT_MUTED }));
+                            ui.label(egui::RichText::new(m.kind.label()).font(body_font(11.5)).color(pal::TEXT_SECONDARY));
+                            ui.label(egui::RichText::new(format_bytes(m.size)).font(body_font(11.0)).color(pal::TEXT_MUTED));
                             if m.enabled {
                                 status_pill(ui, tr("Aktif"), pal::MINT);
                             } else {

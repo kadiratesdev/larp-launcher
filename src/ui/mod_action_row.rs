@@ -47,7 +47,7 @@ pub struct ActionRow {
 }
 
 fn button(ui: &mut egui::Ui, slot: &Slot) -> bool {
-    let mut r = ui.add_enabled(slot.enabled, egui::Button::new(slot.label.as_str()));
+    let mut r = ui.add_enabled(slot.enabled, egui::Button::new(slot.label.as_str()).wrap_mode(egui::TextWrapMode::Extend));
     if !slot.tip.is_empty() {
         r = if slot.enabled { r.on_hover_text(slot.tip.as_str()) } else { r.on_disabled_hover_text(slot.tip.as_str()) };
     }

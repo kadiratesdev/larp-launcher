@@ -384,6 +384,7 @@ pub struct TrYamaUi {
     checked_once: bool,
     last_check: Option<Instant>,
     status_at: Option<Instant>,
+    status_job: crate::bgstatus::Pending<Status>,
     status_key: String,
     tx: Option<Sender<Msg>>,
     rx: Option<Receiver<Msg>>,
@@ -463,9 +464,14 @@ impl TrYamaUi {
             }
         }
         let key = p.larp_dir.clone();
-        if refresh || self.status_key != key || self.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
-            self.status = status(p);
+        if let Some(s) = self.status_job.take() {
+            self.status = s;
             self.status_at = Some(Instant::now());
+        }
+        let key_changed = self.status_key != key;
+        if self.status_job.want(refresh || key_changed, self.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3))) {
+            let pc = p.clone();
+            self.status_job.start(move || status(&pc));
             self.status_key = key;
         }
         toast

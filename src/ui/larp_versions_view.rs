@@ -269,7 +269,7 @@ fn blocked_reason(app: &LarpLauncherApp) -> Option<String> {
     if !app.config.edition.uses_larpcity_releases() {
         return Some(tr("larpcity/larp sürüm paketleri bu projeye kurulmaz.").to_string());
     }
-    if app.is_game_running() || crate::patch::process_running(&app.config.paths.active_exe_name) {
+    if app.is_game_running() || crate::patch::process_running_cached(&app.config.paths.active_exe_name) {
         return Some(tr("Oyun açıkken sürüm değiştirilemez. Önce oyunu kapatın.").to_string());
     }
     if app.is_building() {

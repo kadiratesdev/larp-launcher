@@ -263,6 +263,48 @@ pub fn process_running(exe_name: &str) -> bool {
     }
 }
 
+/// Like process_running, for the render path: never starts tasklist on the UI thread. The answer is at
+/// most a couple of seconds old and is refreshed on a worker thread. Action guards use the exact one.
+pub fn process_running_cached(exe_name: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    type Cache = Mutex<HashMap<String, (Instant, bool, bool)>>;
+    static C: OnceLock<Cache> = OnceLock::new();
+    let cache = C.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = exe_name.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return false;
+    }
+    let mut start = false;
+    let out = {
+        let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        match c.get_mut(&key) {
+            Some(e) => {
+                if e.0.elapsed() > Duration::from_secs(2) && !e.2 {
+                    e.2 = true;
+                    start = true;
+                }
+                e.1
+            }
+            None => {
+                c.insert(key.clone(), (Instant::now(), false, true));
+                start = true;
+                false
+            }
+        }
+    };
+    if start {
+        let name = exe_name.trim().to_string();
+        crate::bgstatus::spawn_tracked(move || {
+            let v = process_running(&name);
+            let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+            c.insert(key, (Instant::now(), v, false));
+        });
+    }
+    out
+}
+
 pub struct PatchUi {
     pub source_fix: SourceFix,
     source_fix_dir: String,

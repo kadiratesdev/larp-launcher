@@ -148,6 +148,10 @@ pub struct LarpLauncherApp {
 
     // Game runtime state
     pub game_running_pid: Option<u32>,
+    /// The game was started with its output going straight to the log file (the launcher may close).
+    pub detach_launch: bool,
+    /// (pid, log) of a detached launch: start the watcher and close the window.
+    pub handoff: Option<(u32, std::path::PathBuf)>,
     pub game_started_at: Option<Instant>,
     pub game_input_ready: bool,
     pub last_game_exit_code: Option<i32>,
@@ -181,6 +185,11 @@ pub struct LarpLauncherApp {
 impl LarpLauncherApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut config = LauncherConfig::load_or_create();
+        if let Some(pr) = crate::watcher::startup().project {
+            if config.edition != pr {
+                config.activate(pr);
+            }
+        }
         // Game exe name: keep the name the user already has in bin\ (larp.exe when none).
         {
             let detected = crate::config::detect_game_exe_name(
@@ -298,6 +307,8 @@ impl LarpLauncherApp {
             build_cancel: None,
 
             game_running_pid: None,
+            detach_launch: false,
+            handoff: None,
             game_started_at: None,
             game_input_ready: false,
             last_game_exit_code: None,
@@ -328,6 +339,20 @@ impl LarpLauncherApp {
         app.offline = app.capture_bmp_path.is_some()
             || std::env::vars().any(|(k, _)| k.starts_with("LARP_CAPTURE_"));
         crate::github::set_offline(app.offline);
+        crate::mod_manage::prewarm(&app.config.paths);
+        // Reopened by the watcher after the game ended: show what a normal exit would have shown.
+        if let Some(x) = crate::watcher::startup().exited {
+            let started = crate::watcher::startup().launched_unix;
+            if started > 0 {
+                app.extras.launched_at = Some(std::time::UNIX_EPOCH + Duration::from_secs(started));
+            }
+            app.last_game_exit_code = x.code;
+            app.push_toast(
+                tf!("Oyun kapandı (çıkış kodu: {0}, süre: {1} sn).", format!("{:?}", x.code), format!("{:.1}", x.elapsed_secs)),
+                x.code.is_some_and(|c| c != 0),
+            );
+            crate::ui::extras_ui::on_finished(&mut app, Some((x.code, x.elapsed_secs, false)));
+        }
         if app.capture_bmp_path.is_some()
             && std::env::var("LARP_CAPTURE_DEPS_MODAL").ok().as_deref() == Some("1")
         {
@@ -462,6 +487,37 @@ impl LarpLauncherApp {
 
     pub fn is_building(&self) -> bool {
         self.build_rx.is_some()
+    }
+
+    /// Anything that writes files or downloads in the background: the launcher must not close then.
+    pub fn background_busy(&self) -> bool {
+        use crate::updater::UpdatePhase;
+        self.is_building()
+            || self.deps.running
+            || self.tools.running
+            || self.mods.busy
+            || self.trainer.busy
+            || self.kerosene.busy
+            || self.optiscaler.busy
+            || self.xemfg.busy
+            || self.tr_yama.busy
+            || self.import_ui.busy
+            || matches!(self.update.phase, UpdatePhase::Downloading(_) | UpdatePhase::Applying(..))
+    }
+
+    /// After a detached game start: hand over to the watcher console and close this window.
+    fn maybe_handoff(&mut self, ctx: &egui::Context) {
+        let Some((pid, log)) = self.handoff.take() else { return };
+        self.detach_launch = false;
+        if self.background_busy() || crate::watcher::watcher_running() {
+            self.push_toast(tr("Bir işlem sürdüğü için launcher açık kalıyor."), false);
+            return;
+        }
+        self.save_config();
+        match crate::watcher::spawn_watcher(pid, self.config.edition, crate::watcher::now_unix(), Some(&log)) {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => self.push_toast(tf!("Bekçi başlatılamadı, launcher açık kalıyor: {0}", e), true),
+        }
     }
 
     pub fn is_game_running(&self) -> bool {
@@ -864,7 +920,16 @@ impl LarpLauncherApp {
 
         crate::patch::record_launch(&crate::patch::state_dir());
         crate::ui::extras_ui::on_launch(self);
-        spawn_game(self.config.clone(), preload_only, tx, stop);
+        let discord_in_process = self.config.extras.discord_rpc && crate::discord::valid_client_id(self.config.extras.discord_client_id.trim());
+        let detach = crate::watcher::detach_allowed(
+            self.config.extras.close_gui_on_launch,
+            preload_only,
+            self.background_busy(),
+            discord_in_process,
+            crate::watcher::watcher_running(),
+        );
+        self.detach_launch = detach;
+        spawn_game(self.config.clone(), preload_only, tx, stop, detach);
     }
 
     pub fn stop_game(&mut self) {
@@ -1091,6 +1156,7 @@ impl LarpLauncherApp {
         }
 
         if self.mods.report.is_none() || (self.mods.dirty && !self.mods.busy) {
+            crate::mod_manage::invalidate();
             self.mods.refresh(&self.config.paths, self.config.launch.no_mods);
         }
 
@@ -1201,11 +1267,14 @@ impl LarpLauncherApp {
             match ev {
                 GameEvent::Started {
                     pid,
+                    log_path,
                     preload_only,
-                    ..
                 } => {
                     self.game_running_pid = Some(pid);
                     self.game_started_at = Some(Instant::now());
+                    if self.detach_launch && !preload_only {
+                        self.handoff = Some((pid, log_path));
+                    }
                     crate::ui::extras_ui::on_started(self, preload_only);
                     self.push_toast(
                         if preload_only {
@@ -1410,6 +1479,11 @@ impl LarpLauncherApp {
 impl eframe::App for LarpLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_background_workers(ctx);
+        self.maybe_handoff(ctx);
+        // Status refreshes run on worker threads; look again shortly so the result shows up.
+        if crate::bgstatus::any_pending() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
         self.save_editor.poll();
 
         if !self.chrome_applied {

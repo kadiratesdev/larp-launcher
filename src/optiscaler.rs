@@ -173,6 +173,11 @@ fn save_state(st: &State) {
     }
 }
 
+/// Status paths: cached by size + mtime, so a rescan does not re-read whole files.
+fn sha_file_cached(p: &Path) -> Option<String> {
+    crate::patch::sha_file(p).ok()
+}
+
 fn sha_file(p: &Path) -> Option<String> {
     let mut f = BufReader::new(File::open(p).ok()?);
     let mut h = Sha256::new();
@@ -286,7 +291,7 @@ pub fn status(p: &crate::config::PathConfig, no_mods: bool) -> OptiStatus {
         ..Default::default()
     };
     let file = if st.active { Some(active) } else { st.disabled.last().cloned() };
-    st.sha = file.as_deref().and_then(sha_file);
+    st.sha = file.as_deref().and_then(sha_file_cached);
     let rec = load_state();
     if !rec.tag.is_empty() && st.sha.as_deref() == Some(rec.dll_sha256.as_str()) {
         st.installed_tag = Some(rec.tag);
@@ -713,6 +718,7 @@ pub struct OptiUi {
     last_check: Option<Instant>,
     checked_once: bool,
     status_at: Option<Instant>,
+    status_job: crate::bgstatus::Pending<OptiStatus>,
     tx: Option<Sender<Msg>>,
     rx: Option<Receiver<Msg>>,
 }
@@ -800,9 +806,13 @@ impl OptiUi {
                 }
             }
         }
-        if refresh || self.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
-            self.status = status(p, no_mods);
+        if let Some(s) = self.status_job.take() {
+            self.status = s;
             self.status_at = Some(Instant::now());
+        }
+        if self.status_job.want(refresh, self.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3))) {
+            let pc = p.clone();
+            self.status_job.start(move || status(&pc, no_mods));
         }
         toast
     }

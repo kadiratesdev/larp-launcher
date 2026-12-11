@@ -598,6 +598,9 @@ pub struct ExtrasConfig {
     pub welcome_seen: bool,
     /// v1.14.0: "Bir daha sorma" keys of non-destructive confirmations (see `crate::confirm`).
     pub confirm_skip: Vec<String>,
+    /// v1.16.1: when the game starts, close the launcher window (frees its ~110 MB VRAM) and let a small
+    /// watcher console reopen it when the game ends.
+    pub close_gui_on_launch: bool,
 }
 
 impl Default for ExtrasConfig {
@@ -614,6 +617,7 @@ impl Default for ExtrasConfig {
             tour_seen: false,
             welcome_seen: false,
             confirm_skip: Vec::new(),
+            close_gui_on_launch: true,
         }
     }
 }
