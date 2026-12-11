@@ -26,6 +26,7 @@ pub enum ModKind {
     Trainer,
     Kerosene,
     OptiScaler,
+    TrueKeys,
 }
 
 impl ModKind {
@@ -34,6 +35,7 @@ impl ModKind {
             ModKind::Trainer => "Trainer",
             ModKind::Kerosene => "Kerosene",
             ModKind::OptiScaler => "OptiScaler",
+            ModKind::TrueKeys => "TrueKeys",
         }
     }
 }
@@ -86,7 +88,7 @@ pub enum ConfirmAction {
     ApplyModProfile(usize),
     DeleteModProfile(usize),
     ToggleMod { name: String, enable: bool },
-    /// Trainer / Kerosene / OptiScaler install, enable, disable.
+    /// Trainer / Kerosene / OptiScaler / TrueKeys install, enable, disable.
     ModTool { kind: ModKind, op: ModOp },
     /// XeMFG bundle (eziogg): install / update / repair or uninstall. approved = the archive
     /// digest the user was shown when the release is not on the launcher's reviewed list.

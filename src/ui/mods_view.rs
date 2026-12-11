@@ -210,6 +210,9 @@ pub fn show_mods_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
             ui.add_space(10.0);
             xemfg_card(app, ui);
 
+            ui.add_space(10.0);
+            truekeys_card(app, ui);
+
             if !report.other_dirs.is_empty() {
                 ui.add_space(10.0);
                 card(ui, None, |ui| {
@@ -852,6 +855,129 @@ fn xemfg_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
     }
 }
 
+/// TrueKeys card: keyboard and mouse on the game's own actions, installed into the game folder
+/// by the official installer from the FiveNine/truekeys GitHub release.
+fn truekeys_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    use crate::truekeys;
+    app.truekeys.ensure_checked(app.config.github_token.clone());
+    let st = app.truekeys.status.clone();
+    let latest = app.truekeys.latest.clone();
+    let up_to_date = truekeys::is_latest(&st, latest.as_ref());
+    let blocked = app.is_game_running() || app.is_building();
+
+    enum T {
+        Install,
+        Disable,
+        Enable,
+        Check,
+        Remove,
+        View,
+    }
+    let mut act: Option<T> = None;
+
+    card(ui, Some(pal::PINK), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            title(ui, "TrueKeys");
+            if st.installed {
+                match up_to_date {
+                    Some(true) => status_pill(ui, tr("Kurulu · güncel"), pal::MINT),
+                    Some(false) => status_pill(ui, tr("Kurulu · güncelleme var"), pal::GOLD),
+                    None => status_pill(ui, tr("Kurulu"), pal::MINT),
+                }
+            } else if st.disabled {
+                status_pill(ui, tr("Devre dışı (mods\\disabled)"), pal::TEXT_SECONDARY);
+            } else {
+                status_pill(ui, tr("Kurulu değil"), pal::TEXT_SECONDARY);
+            }
+            if let Some(t) = &st.installed_tag {
+                status_pill(ui, t, pal::TEXT_SECONDARY);
+            }
+        });
+        ui.add_space(4.0);
+        muted(
+            ui,
+            tr("Klavye ve mouse'u oyunun kendi kontrollerine bağlar (sahte gamepad yok); kamera 1:1 mouse, tuş simgeleri klavye tuşları olur. FiveNine/truekeys GitHub sürümünden indirilir, SHA-256 ile doğrulanır; oyun klasöründeki amd_fidelityfx_loader_xbox.dll truekeys standin'i olur, orijinali yedekte durur."),
+        );
+        ui.add_space(6.0);
+        let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::TrueKeys);
+        let install_block = if st.no_game_dir {
+            Some(tr("Oyun klasörü ayarlı değil ya da bulunamadı (Ayarlar > Oyun klasörü).").to_string())
+        } else if st.foreign {
+            Some(tf!("Oyun klasöründe {0} var ama yerindeki DLL tanınan bir TrueKeys değil.", truekeys::LOADER_ORIGINAL))
+        } else if pres == crate::mod_manage::Presence::Disabled {
+            Some(tr("TrueKeys devre dışı; önce Etkinleştir ile geri açın.").to_string())
+        } else if !st.game_hash_ok {
+            Some(tr("Oyun exe'si TrueKeys'in desteklediği sürüm değil (ya da bulunamadı).").to_string())
+        } else {
+            None
+        };
+        let row = super::mod_action_row::ready_row(&super::mod_action_row::RowInput {
+            presence: pres,
+            blocked,
+            busy: app.truekeys.busy,
+            checking: app.truekeys.checking,
+            latest_known: latest.is_some(),
+            update_available: up_to_date == Some(false),
+            latest_tag: latest.as_ref().map(|r| r.tag.clone()),
+            install_block: install_block.clone(),
+            has_release_check: true,
+        });
+        match super::mod_action_row::action_row(ui, &row) {
+            Some(super::mod_action_row::RowHit::Install) => act = Some(T::Install),
+            Some(super::mod_action_row::RowHit::CheckOrUpdate) => {
+                if up_to_date == Some(false) && pres == crate::mod_manage::Presence::Active && install_block.is_none() {
+                    act = Some(T::Install);
+                } else {
+                    act = Some(T::Check);
+                }
+            }
+            Some(super::mod_action_row::RowHit::Toggle) => act = Some(if pres == crate::mod_manage::Presence::Disabled { T::Enable } else { T::Disable }),
+            Some(super::mod_action_row::RowHit::Remove) => act = Some(T::Remove),
+            Some(super::mod_action_row::RowHit::View) => act = Some(T::View),
+            None => {}
+        }
+        ui.add_space(4.0);
+        if app.truekeys.checking {
+            muted(ui, tr("En yeni sürüm sorgulanıyor…"));
+        } else if let Some(r) = &latest {
+            muted(ui, tf!("En yeni sürüm: {0}", r.tag));
+        } else if let Some(e) = &app.truekeys.latest_error {
+            muted(ui, tf!("Sürüm bilgisi alınamadı: {0}", e));
+        }
+        if let Some(why) = &install_block {
+            if pres != crate::mod_manage::Presence::Disabled {
+                ui.add(egui::Label::new(egui::RichText::new(why).font(body_font(12.0)).color(pal::GOLD)).wrap());
+            }
+        }
+        if st.installed && !st.ini_exists {
+            muted(ui, tf!("{0} oyun klasöründe yok.", truekeys::INI));
+        }
+        if blocked {
+            muted(ui, tr("Oyun veya derleme çalışırken TrueKeys kurulamaz ve kaldırılamaz."));
+        }
+        if app.truekeys.busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                muted(ui, tr("Çalışıyor…"));
+            });
+        }
+        for (is_err, line) in &app.truekeys.log {
+            ui.add(egui::Label::new(egui::RichText::new(line).font(body_font(12.0)).color(if *is_err { pal::DANGER } else { pal::TEXT_BODY })).wrap());
+        }
+    });
+
+    let size = latest.as_ref().filter(|r| r.size > 0).map(|r| format_bytes(r.size));
+    match act {
+        Some(T::Install) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::TrueKeys, crate::confirm::ModOp::Install, size)),
+        Some(T::Disable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::TrueKeys, crate::confirm::ModOp::Disable, None)),
+        Some(T::Enable) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_mod_tool(crate::confirm::ModKind::TrueKeys, crate::confirm::ModOp::Enable, None)),
+        Some(T::Check) => app.truekeys.check(app.config.github_token.clone()),
+        Some(T::Remove) => crate::confirm::ask(app, ui.ctx(), crate::confirm::request_for_manage(Some(crate::mod_manage::ReadyMod::TrueKeys), None, crate::confirm::ManageOp::Remove)),
+        Some(T::View) => view_mod(app, crate::mod_manage::ReadyMod::TrueKeys),
+        None => {}
+    }
+}
+
 /// Confirmed single-mod enable / disable (see `crate::confirm`).
 /// Görüntüle for a ready mod: open its folder in Explorer (never creates it).
 pub fn view_mod(app: &mut LarpLauncherApp, m: crate::mod_manage::ReadyMod) {
@@ -929,7 +1055,7 @@ pub fn run_xemfg(app: &mut LarpLauncherApp, op: crate::confirm::XeOp, approved: 
     }
 }
 
-/// Confirmed Trainer / Kerosene / OptiScaler install, enable or disable.
+/// Confirmed Trainer / Kerosene / OptiScaler / TrueKeys install, enable or disable.
 pub fn run_mod_tool(app: &mut LarpLauncherApp, kind: crate::confirm::ModKind, op: crate::confirm::ModOp) {
     use crate::confirm::{ModKind, ModOp};
     let p = app.config.paths.clone();
@@ -961,6 +1087,15 @@ pub fn run_mod_tool(app: &mut LarpLauncherApp, kind: crate::confirm::ModKind, op
             }
             ModOp::Disable => app.optiscaler.start_disable(p, exe),
             ModOp::Enable => app.optiscaler.start_enable(p, exe),
+        },
+        ModKind::TrueKeys => match op {
+            ModOp::Install => {
+                if let Some(r) = app.truekeys.latest.clone() {
+                    app.truekeys.start_install(p, r, exe);
+                }
+            }
+            ModOp::Disable => app.truekeys.start_disable(p, exe),
+            ModOp::Enable => app.truekeys.start_enable(p, exe),
         },
     }
 }

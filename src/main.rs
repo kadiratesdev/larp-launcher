@@ -17,6 +17,7 @@ mod runner;
 mod winchrome;
 mod theme;
 mod trainer;
+mod truekeys;
 mod tr_yama;
 mod project_import;
 mod kerosene;

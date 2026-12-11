@@ -126,6 +126,7 @@ pub struct LarpLauncherApp {
     pub kerosene: crate::kerosene::KeroseneUi,
     pub optiscaler: crate::optiscaler::OptiUi,
     pub xemfg: crate::xemfg::XeUi,
+    pub truekeys: crate::truekeys::TrueKeysUi,
     pub larp_versions: crate::ui::larp_versions_view::LarpVersionsUi,
     /// v1.15.0: Larp-Ayran release tracking (release-only project).
     pub ayran: crate::ui::ayran_view::AyranUi,
@@ -290,6 +291,7 @@ impl LarpLauncherApp {
             kerosene: crate::kerosene::KeroseneUi::default(),
             optiscaler: crate::optiscaler::OptiUi::default(),
             xemfg: crate::xemfg::XeUi::default(),
+            truekeys: crate::truekeys::TrueKeysUi::default(),
             larp_versions: crate::ui::larp_versions_view::LarpVersionsUi::default(),
             ayran: Default::default(),
             extras: Default::default(),
@@ -500,6 +502,7 @@ impl LarpLauncherApp {
             || self.kerosene.busy
             || self.optiscaler.busy
             || self.xemfg.busy
+            || self.truekeys.busy
             || self.tr_yama.busy
             || self.import_ui.busy
             || matches!(self.update.phase, UpdatePhase::Downloading(_) | UpdatePhase::Applying(..))
@@ -1136,6 +1139,10 @@ impl LarpLauncherApp {
             self.mods.dirty = true;
         }
         if let Some((msg, is_err)) = self.kerosene.poll(&self.config.paths) {
+            self.push_toast(msg, is_err);
+            self.mods.dirty = true;
+        }
+        if let Some((msg, is_err)) = self.truekeys.poll(&self.config.paths) {
             self.push_toast(msg, is_err);
             self.mods.dirty = true;
         }

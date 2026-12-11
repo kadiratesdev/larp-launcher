@@ -5,7 +5,7 @@
 //!   MFG Unlocker goes to mods\disabled\mfg\, so it never collides with the Turkish patch winmm.dll),
 //! * enable  = move them back,
 //! * remove  = move every file of the mod into mods\patch-backup\<stamp>-<mod>-removed\.
-//! Trainer, Kerosene and OptiScaler keep their own disable / enable code.
+//! Trainer, Kerosene, OptiScaler and TrueKeys keep their own disable / enable code.
 
 use crate::config::PathConfig;
 use crate::i18n::tr;
@@ -27,6 +27,7 @@ pub enum ReadyMod {
     Kerosene,
     OptiScaler,
     XeMfg,
+    TrueKeys,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,7 @@ impl ReadyMod {
             ReadyMod::Kerosene => "kerosene",
             ReadyMod::OptiScaler => "optiscaler",
             ReadyMod::XeMfg => "xemfg",
+            ReadyMod::TrueKeys => "truekeys",
         }
     }
     pub fn label(self) -> &'static str {
@@ -55,6 +57,7 @@ impl ReadyMod {
             ReadyMod::Kerosene => "Kerosene",
             ReadyMod::OptiScaler => "OptiScaler",
             ReadyMod::XeMfg => "XeMFG + OptiScaler",
+            ReadyMod::TrueKeys => "TrueKeys",
         }
     }
 }
@@ -182,7 +185,15 @@ fn xe_disabled_marker(p: &PathConfig) -> PathBuf {
     mods::disabled_dir(p).join("xemfg")
 }
 
-const ALL_MODS: [ReadyMod; 6] = [ReadyMod::TrYama, ReadyMod::Mfg, ReadyMod::Trainer, ReadyMod::Kerosene, ReadyMod::OptiScaler, ReadyMod::XeMfg];
+const ALL_MODS: [ReadyMod; 7] = [
+    ReadyMod::TrYama,
+    ReadyMod::Mfg,
+    ReadyMod::Trainer,
+    ReadyMod::Kerosene,
+    ReadyMod::OptiScaler,
+    ReadyMod::XeMfg,
+    ReadyMod::TrueKeys,
+];
 #[cfg(not(test))]
 const PRESENCE_TTL: std::time::Duration = std::time::Duration::from_millis(2500);
 
@@ -320,6 +331,16 @@ pub fn presence_uncached(p: &PathConfig, m: ReadyMod) -> Presence {
                 Presence::Active
             }
         }
+        ReadyMod::TrueKeys => {
+            let st = crate::truekeys::status(p);
+            if st.installed {
+                Presence::Active
+            } else if st.disabled {
+                Presence::Disabled
+            } else {
+                Presence::Absent
+            }
+        }
     }
 }
 
@@ -332,6 +353,12 @@ pub fn view_folder(p: &PathConfig, m: ReadyMod) -> PathBuf {
             return mfg_disabled_dir(p);
         }
         return mods::mods_mfg_dir(p);
+    }
+    if m == ReadyMod::TrueKeys {
+        if presence_uncached(p, m) == Presence::Disabled || p.game_dir.trim().is_empty() {
+            return crate::truekeys::disabled_dir(p);
+        }
+        return PathBuf::from(p.game_dir.trim());
     }
     mods::mods_dir(p)
 }
@@ -351,7 +378,7 @@ fn move_logged(p: &PathConfig, from: &Path, to: &Path, rep: &mut InstallReport) 
     Ok(())
 }
 
-fn unique_in(dir: &Path, name: &str) -> PathBuf {
+pub fn unique_in(dir: &Path, name: &str) -> PathBuf {
     let first = dir.join(name);
     if !first.exists() {
         return first;
@@ -412,6 +439,7 @@ pub fn disable(p: &PathConfig, m: ReadyMod, exe_name: &str) -> InstallReport {
         ReadyMod::Trainer => return crate::trainer::disable(p, exe_name),
         ReadyMod::Kerosene => return crate::kerosene::disable(p, exe_name),
         ReadyMod::OptiScaler => return crate::optiscaler::disable(p, exe_name),
+        ReadyMod::TrueKeys => return crate::truekeys::disable(p, exe_name),
         _ => {}
     }
     let mut rep = report();
@@ -496,6 +524,7 @@ pub fn enable(p: &PathConfig, m: ReadyMod, exe_name: &str) -> InstallReport {
         ReadyMod::Trainer => return crate::trainer::enable(p, exe_name),
         ReadyMod::Kerosene => return crate::kerosene::enable(p, exe_name),
         ReadyMod::OptiScaler => return crate::optiscaler::enable(p, exe_name),
+        ReadyMod::TrueKeys => return crate::truekeys::enable(p, exe_name),
         _ => {}
     }
     let mut rep = report();
@@ -615,6 +644,7 @@ fn owned_paths(p: &PathConfig, m: ReadyMod) -> Vec<PathBuf> {
             }
         }
         ReadyMod::XeMfg => {}
+        ReadyMod::TrueKeys => v.extend(crate::truekeys::owned_paths(p)),
     }
     v.into_iter().filter(|q| q.exists()).collect()
 }
@@ -644,6 +674,19 @@ pub fn remove(p: &PathConfig, m: ReadyMod, exe_name: &str) -> InstallReport {
     if let Err(e) = guard_game(exe_name) {
         fail(&mut rep, e);
         return rep;
+    }
+    if m == ReadyMod::TrueKeys {
+        // The stand-in must not stay in the game folder: put the original loader DLL back first.
+        match crate::truekeys::restore_original(p) {
+            Ok(lines) => {
+                rep.changed |= !lines.is_empty();
+                rep.lines.extend(lines.into_iter().map(|l| (false, l)));
+            }
+            Err(e) => {
+                fail(&mut rep, e);
+                return rep;
+            }
+        }
     }
     let files = owned_paths(p, m);
     if files.is_empty() {
@@ -781,6 +824,43 @@ mod tests {
         let r = remove(&p, ReadyMod::TrYama, "");
         assert!(r.ok, "{:?}", r.lines);
         assert!(!mods.join("disabled").join("winmm.dll").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn truekeys_disable_enable_remove_restores_the_game_dll() {
+        use crate::truekeys::{GFX, INI, LOADER, LOADER_ORIGINAL};
+        let root = tmp("truekeys");
+        let game = root.join("game");
+        let larp = root.join("larp");
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&larp).unwrap();
+        fs::write(game.join(LOADER), b"MZstandin").unwrap();
+        fs::write(game.join(LOADER_ORIGINAL), b"MZoriginal").unwrap();
+        fs::write(game.join(INI), b"user").unwrap();
+        fs::write(game.join(GFX), b"gfx").unwrap();
+        let mut p = paths(&larp);
+        p.game_dir = game.to_string_lossy().to_string();
+
+        let r = disable(&p, ReadyMod::TrueKeys, "");
+        assert!(r.ok, "{:?}", r.lines);
+        assert_eq!(presence(&p, ReadyMod::TrueKeys), Presence::Disabled);
+        assert_eq!(view_folder(&p, ReadyMod::TrueKeys), crate::truekeys::disabled_dir(&p));
+
+        let r = enable(&p, ReadyMod::TrueKeys, "");
+        assert!(r.ok, "{:?}", r.lines);
+        assert_eq!(fs::read(game.join(LOADER)).unwrap(), b"MZstandin");
+
+        let r = remove(&p, ReadyMod::TrueKeys, "");
+        assert!(r.ok, "{:?}", r.lines);
+        assert_eq!(fs::read(game.join(LOADER)).unwrap(), b"MZoriginal");
+        assert!(!game.join(LOADER_ORIGINAL).exists());
+        assert!(!game.join(INI).exists() && !game.join(GFX).exists());
+        assert_eq!(presence(&p, ReadyMod::TrueKeys), Presence::Absent);
+        let b = backups(&larp.join("mods"));
+        assert_eq!(b.len(), 1);
+        assert_eq!(fs::read(b[0].join(INI)).unwrap(), b"user");
+        assert_eq!(fs::read(b[0].join("mods").join("disabled").join("truekeys").join("truekeys.dll")).unwrap(), b"MZstandin");
         let _ = fs::remove_dir_all(&root);
     }
 
