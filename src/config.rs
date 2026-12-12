@@ -383,6 +383,7 @@ pub struct LaunchConfig {
     pub fg_pace_made: bool,
     pub no_mods: bool,
     pub trainer: bool,
+    pub truekeys: bool,
 
     // Display, upscaling & HDR
     pub resolution: String,
@@ -469,6 +470,7 @@ impl Default for LaunchConfig {
             fg_pace_made: true,
             no_mods: false,
             trainer: false,
+            truekeys: true,
 
             resolution: "auto".to_string(),
             display_mode: "auto".to_string(),
@@ -1058,6 +1060,7 @@ impl LauncherConfig {
         if l.trainer {
             env.insert("LARP_TRAINER".to_string(), "1".to_string());
         }
+        // TrueKeys has no env switch; it is the stand-in DLL in the game folder.
 
         // Display, Upscaler, HDR
         if !l.resolution.trim().is_empty() && !l.resolution.eq_ignore_ascii_case("auto") {
@@ -1468,6 +1471,7 @@ fn apply_imported_env_var(key: &str, val: &str, launch: &mut LaunchConfig) {
         "LARP_FG_PACE_MADE" => launch.fg_pace_made = is_truthy(val),
         "LARP_NO_MODS" => launch.no_mods = is_truthy(val),
         "LARP_TRAINER" => launch.trainer = is_truthy(val),
+        "LARP_TRUEKEYS" => launch.truekeys = is_truthy(val),
         "LARP_RESOLUTION" => launch.resolution = val.to_string(),
         "LARP_DISPLAY_MODE" => launch.display_mode = val.to_string(),
         "LARP_FRAME_RATE" => launch.frame_rate = val.to_string(),
@@ -1766,6 +1770,25 @@ $p = Start-Process -FilePath (Join-Path $bin 'larp-tr.exe') -ArgumentList $args_
         // Configs saved before the field existed load with compaction off.
         let old: LaunchConfig = serde_json::from_str(r#"{"placed_normal": true}"#).unwrap();
         assert!(!old.texheap_compact);
+    }
+
+    #[test]
+    fn truekeys_is_on_by_default_and_custom_env_round_trips() {
+        let cfg = LauncherConfig::default();
+        assert!(cfg.launch.truekeys);
+        for preload in [false, true] {
+            assert!(cfg.build_env_map(preload).get("LARP_TRUEKEYS").is_none());
+        }
+
+        let mut launch = LaunchConfig::default();
+        apply_imported_env_var("LARP_TRUEKEYS", "0", &mut launch);
+        assert!(!launch.truekeys);
+        apply_imported_env_var("LARP_TRUEKEYS", "1", &mut launch);
+        assert!(launch.truekeys);
+        assert!(launch.custom_env.iter().all(|c| c.key != "LARP_TRUEKEYS"));
+
+        let old: LaunchConfig = serde_json::from_str(r#"{"trainer": false}"#).unwrap();
+        assert!(old.truekeys);
     }
 
     fn exe_tmp(tag: &str) -> std::path::PathBuf {

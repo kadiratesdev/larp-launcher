@@ -407,6 +407,20 @@ fn show_quick_controls_and_log(app: &mut LarpLauncherApp, ui: &mut Ui, target_co
             {
                 changed = true;
             }
+            {
+                // The tick follows the real install state: uninstalled or disabled TrueKeys shows
+                // an unticked, greyed checkbox (the stored preference is kept for when it returns).
+                let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::TrueKeys);
+                let blocker = crate::mod_manage::truekeys_tick_blocker(pres);
+                let mut shown = crate::mod_manage::truekeys_tick_effective(app.config.launch.truekeys, pres);
+                let r = ui.add_enabled(blocker.is_none(), egui::Checkbox::new(&mut shown, tr("TrueKeys")));
+                if let Some(why) = blocker {
+                    r.on_disabled_hover_text(tr(why));
+                } else if r.changed() {
+                    app.config.launch.truekeys = shown;
+                    changed = true;
+                }
+            }
             let mut use_streamline = app
                 .config
                 .launch

@@ -254,6 +254,21 @@ pub fn presence(p: &PathConfig, m: ReadyMod) -> Presence {
     }
 }
 
+/// Why the TrueKeys tick on the main screen cannot be on (None = TrueKeys is really installed
+/// and active). The tick is a preference; the game folder decides whether it can take effect.
+pub fn truekeys_tick_blocker(pres: Presence) -> Option<&'static str> {
+    match pres {
+        Presence::Active => None,
+        Presence::Disabled => Some("TrueKeys devre dışı — Modlar > TrueKeys > Etkinleştir"),
+        Presence::Absent => Some("TrueKeys kurulu değil — Modlar > TrueKeys > Kur"),
+    }
+}
+
+/// The tick as the player sees it: on only when it is wanted AND the mod is really there.
+pub fn truekeys_tick_effective(want: bool, pres: Presence) -> bool {
+    want && truekeys_tick_blocker(pres).is_none()
+}
+
 /// Mark every cached answer stale (after any action): the next frame starts a refresh.
 pub fn invalidate() {
     #[cfg(not(test))]
@@ -825,6 +840,17 @@ mod tests {
         assert!(r.ok, "{:?}", r.lines);
         assert!(!mods.join("disabled").join("winmm.dll").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn truekeys_tick_follows_the_real_install_state() {
+        assert!(truekeys_tick_effective(true, Presence::Active));
+        assert!(!truekeys_tick_effective(false, Presence::Active));
+        assert!(!truekeys_tick_effective(true, Presence::Absent));
+        assert!(!truekeys_tick_effective(true, Presence::Disabled));
+        assert!(truekeys_tick_blocker(Presence::Active).is_none());
+        assert!(truekeys_tick_blocker(Presence::Absent).unwrap().contains("kurulu değil"));
+        assert!(truekeys_tick_blocker(Presence::Disabled).unwrap().contains("devre dışı"));
     }
 
     #[test]

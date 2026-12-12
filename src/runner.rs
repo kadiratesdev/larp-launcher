@@ -155,6 +155,18 @@ pub fn spawn_game(
             }
         }
 
+        if config.launch.truekeys {
+            let line = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::truekeys::status(&config.paths))) {
+                Ok(st) if st.installed => tr("TrueKeys kurulu; oyun TrueKeys (klavye/mouse) ile açılacak."),
+                Ok(st) if st.disabled => tr("TrueKeys devre dışı (mods\\disabled\\truekeys); oyun TrueKeys'siz açılacak. Etkinleştirmek için Modlar > TrueKeys."),
+                Ok(st) if st.no_game_dir => tr("TrueKeys: oyun klasörü yok; oyun TrueKeys'siz açılacak."),
+                Ok(st) if st.foreign => tr("TrueKeys: oyun klasöründeki DLL tanınan bir TrueKeys değil; dokunulmadı, oyun normal açılacak."),
+                Ok(_) => tr("TrueKeys kurulu değil; oyun TrueKeys'siz açılacak. Kurmak için Modlar > TrueKeys > Kur."),
+                Err(_) => tr("TrueKeys durumu okunamadı; oyun yine de başlatılıyor."),
+            };
+            let _ = tx.send(GameEvent::LogLine(line.to_string()));
+        }
+
         let env_map = config.build_env_map(preload_only);
         let cli_args = config.build_cli_args(preload_only);
 

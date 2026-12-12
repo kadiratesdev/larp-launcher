@@ -208,22 +208,38 @@ fn find_hex64(text: &str, prefer_exe: bool) -> Option<String> {
     fallback
 }
 
-fn expected_sha(rel: &GhRelease) -> Result<String, String> {
-    if let Some(a) = rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case(SHA_ASSET)) {
-        let txt = http_agent()
-            .get(&a.browser_download_url)
-            .call()
-            .map_err(|e| e.to_string())?
-            .into_string()
-            .map_err(|e| e.to_string())?;
-        if let Some(h) = find_hex64(&txt, false) {
-            return Ok(h);
-        }
+/// The SHA-256 GitHub itself computed for the exe asset (digest = "sha256:<hex>").
+fn exe_asset_digest(rel: &GhRelease) -> Option<String> {
+    let a = rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case(EXE_ASSET))?;
+    let d = a.digest.as_deref()?.trim();
+    let hex = d.strip_prefix("sha256:").or_else(|| d.strip_prefix("SHA256:"))?;
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+}
+
+/// Where the expected hash comes from, in order: the .sha256 asset, GitHub's own digest of the
+/// exe asset, a SHA-256 in the release notes. A .sha256 asset that cannot be downloaded no longer
+/// fails the update by itself when one of the other sources has the hash.
+fn pick_expected_sha(rel: &GhRelease, sha_asset_text: Option<&str>) -> Result<String, String> {
+    if let Some(h) = sha_asset_text.and_then(|t| find_hex64(t, false)) {
+        return Ok(h);
+    }
+    if let Some(h) = exe_asset_digest(rel) {
+        return Ok(h);
     }
     if let Some(h) = rel.body.as_deref().and_then(|b| find_hex64(b, true)) {
         return Ok(h);
     }
     Err("no SHA-256 published for this release; refusing to update".to_string())
+}
+
+fn expected_sha(rel: &GhRelease) -> Result<String, String> {
+    let txt = rel
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(SHA_ASSET))
+        .and_then(|a| http_agent().get(&a.browser_download_url).call().ok())
+        .and_then(|r| r.into_string().ok());
+    pick_expected_sha(rel, txt.as_deref())
 }
 
 fn run_update_job(token: &str, manual: bool, tx: &mpsc::Sender<Msg>) -> Result<(), String> {
@@ -246,7 +262,7 @@ pub fn not_installable_reason(rel: &GhRelease) -> Option<&'static str> {
     }
     let has_sha_asset = rel.assets.iter().any(|a| a.name.eq_ignore_ascii_case(SHA_ASSET));
     let has_body_sha = rel.body.as_deref().and_then(|b| find_hex64(b, true)).is_some();
-    if !has_sha_asset && !has_body_sha {
+    if !has_sha_asset && !has_body_sha && exe_asset_digest(rel).is_none() {
         return Some("no-sha");
     }
     None
@@ -335,5 +351,65 @@ pub fn apply_and_relaunch(ready: &ReadyUpdate) -> Result<(), String> {
             let _ = std::fs::rename(&old, &exe);
             Err(format!("relaunch: {e}"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const H: &str = "62123a282ffbbff743435af6a837859cf282775701b4f4341e92d7c2d11a2c26";
+
+    fn rel(json_assets: &str, body: &str) -> GhRelease {
+        serde_json::from_str(&format!(
+            r#"{{"tag_name":"v9.9.9","name":null,"published_at":null,"html_url":null,"body":{},"assets":{}}}"#,
+            serde_json::to_string(body).unwrap(),
+            json_assets
+        ))
+        .unwrap()
+    }
+
+    fn exe_asset(digest: Option<&str>) -> String {
+        match digest {
+            Some(d) => format!(r#"{{"name":"Larp-Launcher.exe","browser_download_url":"https://x/e","size":1,"digest":"{d}"}}"#),
+            None => r#"{"name":"Larp-Launcher.exe","browser_download_url":"https://x/e","size":1}"#.to_string(),
+        }
+    }
+
+    #[test]
+    fn sha256_asset_formats_are_all_read() {
+        let r = rel(&format!("[{}]", exe_asset(None)), "");
+        for txt in [
+            format!("{H}  Larp-Launcher.exe\n"),
+            format!("{H} *Larp-Launcher.exe\r\n"),
+            format!("{}\n", H.to_ascii_uppercase()),
+            format!("{H}"),
+        ] {
+            assert_eq!(pick_expected_sha(&r, Some(&txt)).unwrap(), H);
+        }
+    }
+
+    #[test]
+    fn release_without_sha_asset_uses_github_digest_then_body() {
+        // v1.16.3 shipped only the exe: GitHub's own digest of that asset is enough.
+        let r = rel(&format!("[{}]", exe_asset(Some(&format!("sha256:{H}")))), "# v9.9.9");
+        assert_eq!(pick_expected_sha(&r, None).unwrap(), H);
+        assert!(not_installable_reason(&r).is_none());
+
+        let r = rel(&format!("[{}]", exe_asset(None)), &format!("notes\nLarp-Launcher.exe SHA-256: {H}"));
+        assert_eq!(pick_expected_sha(&r, None).unwrap(), H);
+        assert!(not_installable_reason(&r).is_none());
+    }
+
+    #[test]
+    fn unreadable_sha_asset_falls_back_and_nothing_published_is_refused() {
+        let r = rel(&format!("[{}]", exe_asset(Some(&format!("sha256:{H}")))), "");
+        assert_eq!(pick_expected_sha(&r, Some("not a hash")).unwrap(), H);
+
+        let r = rel(&format!("[{}]", exe_asset(None)), "no hash here");
+        assert!(pick_expected_sha(&r, None).is_err());
+        assert_eq!(not_installable_reason(&r), Some("no-sha"));
+        let r = rel(&format!("[{}]", exe_asset(Some("sha1:abcd"))), "");
+        assert!(pick_expected_sha(&r, None).is_err());
     }
 }

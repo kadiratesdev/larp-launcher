@@ -896,7 +896,7 @@ fn truekeys_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.add_space(4.0);
         muted(
             ui,
-            tr("Klavye ve mouse'u oyunun kendi kontrollerine bağlar (sahte gamepad yok); kamera 1:1 mouse, tuş simgeleri klavye tuşları olur. FiveNine/truekeys GitHub sürümünden indirilir, SHA-256 ile doğrulanır; oyun klasöründeki amd_fidelityfx_loader_xbox.dll truekeys standin'i olur, orijinali yedekte durur."),
+            tr("Klavye ve mouse'u oyunun kendi kontrollerine bağlar (sahte gamepad yok); kamera 1:1 mouse, tuş simgeleri klavye tuşları olur. FiveNine/truekeys GitHub sürümünden indirilir, SHA-256 ile doğrulanır; oyun klasöründeki amd_fidelityfx_loader_xbox.dll truekeys standin'i olur, orijinali yedekte durur. Ayarlar'da 'TrueKeys' açıkken oyun her açılışta TrueKeys ile açılır (varsayılan açık); kapalıyken oyun TrueKeys'siz açılır."),
         );
         ui.add_space(6.0);
         let pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::TrueKeys);

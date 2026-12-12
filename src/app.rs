@@ -921,6 +921,18 @@ impl LarpLauncherApp {
         self.game_rx = Some(rx);
         self.game_stop = Some(Arc::clone(&stop));
 
+        // Mod check: a ticked TrueKeys that is not really installed/active is reported before the
+        // game starts (the tick shows as off and the game starts without it).
+        if !preload_only && self.config.launch.truekeys {
+            let pres = crate::mod_manage::presence_uncached(&self.config.paths, crate::mod_manage::ReadyMod::TrueKeys);
+            if let Some(why) = crate::mod_manage::truekeys_tick_blocker(pres) {
+                self.push_toast(
+                    format!("{} {}", tr(why), tr("Oyun TrueKeys'siz açılıyor.")),
+                    true,
+                );
+            }
+        }
+
         crate::patch::record_launch(&crate::patch::state_dir());
         crate::ui::extras_ui::on_launch(self);
         let discord_in_process = self.config.extras.discord_rpc && crate::discord::valid_client_id(self.config.extras.discord_client_id.trim());

@@ -782,6 +782,7 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
     let mut changed = false;
     app.refresh_conflicts(false);
     let optifg = crate::conflicts::optifg_on(&app.conflict_facts);
+    let tk_pres = crate::mod_manage::presence(&app.config.paths, crate::mod_manage::ReadyMod::TrueKeys);
     let l = &mut app.config.launch;
 
     card(ui, Some(pal::PINK), |ui| {
@@ -826,6 +827,23 @@ fn show_display_mfg_tab(app: &mut LarpLauncherApp, ui: &mut Ui) -> bool {
                         r.on_disabled_hover_text(tr("OptiScaler kare üretimi (OptiFG) açık. Önce OptiScaler'da kare üretimini kapatın (Insert menüsü) ya da OptiScaler'ı devre dışı bırakın."));
                     } else {
                         changed |= r.changed();
+                    }
+                }
+                ui.end_row();
+
+                ui.label(tr("TrueKeys (klavye/mouse):"));
+                {
+                    let blocker = crate::mod_manage::truekeys_tick_blocker(tk_pres);
+                    let mut shown = crate::mod_manage::truekeys_tick_effective(l.truekeys, tk_pres);
+                    let r = ui.add_enabled(
+                        blocker.is_none(),
+                        egui::Checkbox::new(&mut shown, tr("Aktif — oyun TrueKeys ile açılır (kurulu değilse Modlar'dan kurun)")),
+                    );
+                    if let Some(why) = blocker {
+                        r.on_disabled_hover_text(tr(why));
+                    } else if r.changed() {
+                        l.truekeys = shown;
+                        changed = true;
                     }
                 }
                 ui.end_row();

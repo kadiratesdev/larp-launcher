@@ -1692,5 +1692,8 @@
 "Gezgin'de gösterildi: {0}": "Shown in Explorer: {0}",
 "Dosya bulunamadı: {0}. Klasör açıldı: {1}": "File not found: {0}. Opened its folder: {1}",
 "Modlar sayfasına git": "Go to the Modlar page",
-"Türkçe yama Modlar sayfasındaki Hazır modlar listesinden kurulur, güncellenir ve yönetilir.": "The Turkish patch is installed, updated and managed from the Hazır modlar list on the Modlar page."
+"Türkçe yama Modlar sayfasındaki Hazır modlar listesinden kurulur, güncellenir ve yönetilir.": "The Turkish patch is installed, updated and managed from the Hazır modlar list on the Modlar page.",
+"TrueKeys devre dışı — Modlar > TrueKeys > Etkinleştir": "TrueKeys is disabled — Modlar > TrueKeys > Enable",
+"TrueKeys kurulu değil — Modlar > TrueKeys > Kur": "TrueKeys is not installed — Modlar > TrueKeys > Install",
+"Oyun TrueKeys'siz açılıyor.": "The game starts without TrueKeys."
 }
