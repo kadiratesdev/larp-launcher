@@ -709,7 +709,8 @@ pub struct EditableField {
     pub max: f64,
     pub label: Option<String>,
     pub decimals: usize,
-    pub readonly: Option<String>,
+    /// Informational only: never blocks editing.
+    pub note: Option<String>,
 }
 
 #[cfg(test)]

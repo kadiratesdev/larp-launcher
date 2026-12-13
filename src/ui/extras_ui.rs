@@ -29,6 +29,8 @@ pub struct ExtrasState {
     pub job: Option<String>,
     confirm_restore: Option<String>,
     profile_name: String,
+    /// Result of the last "Shader pipeline cache'i temizle", shown on the shader cache card.
+    pub cache_clear_result: Option<(String, bool)>,
 }
 
 impl ExtrasState {
@@ -412,8 +414,92 @@ pub fn shader_cache_card(app: &mut LarpLauncherApp, ui: &mut Ui) {
             }
             None => {}
         }
-        ui.label(RichText::new(tr("Sürüm değiştirmek shader'ların yeniden derlenmesine yol açar. Önbellek launcher tarafından asla silinmez; exe adı korunduğu sürece NVIDIA önbelleği de korunur.")).font(body_font(11.0)).color(pal::TEXT_MUTED));
+        ui.label(RichText::new(tr("Sürüm değiştirmek shader'ların yeniden derlenmesine yol açar. Önbellek launcher tarafından asla kendiliğinden silinmez; yalnızca aşağıdaki düğmeyle ve iki onaydan sonra silinir. Exe adı korunduğu sürece NVIDIA önbelleği de korunur.")).font(body_font(11.0)).color(pal::TEXT_MUTED));
+        ui.add_space(6.0);
+        clear_cache_controls(app, ui);
     });
+}
+
+/// Why the cache cannot be cleared right now.
+fn clear_cache_blocked(app: &LarpLauncherApp) -> Option<String> {
+    let exe = app.config.paths.active_exe_name.clone();
+    if app.is_game_running() || (!exe.trim().is_empty() && crate::patch::process_running_cached(&exe)) {
+        return Some(tr("Oyun açıkken önbellek temizlenemez. Önce oyunu kapatın.").to_string());
+    }
+    if app.background_busy()
+        || app.larp_versions.job.is_some()
+        || app.ayran.busy()
+        || app.extras.job.is_some()
+    {
+        return Some(tr("Bir derleme / kurulum işlemi sürerken önbellek temizlenemez.").to_string());
+    }
+    None
+}
+
+fn clear_cache_controls(app: &mut LarpLauncherApp, ui: &mut Ui) {
+    let blocked = clear_cache_blocked(app);
+    let mut clicked = false;
+    ui.horizontal_wrapped(|ui| {
+        let button = ui.add_enabled(
+            blocked.is_none(),
+            egui::Button::new(RichText::new(tr("Shader pipeline cache'i temizle")).color(pal::DANGER)),
+        );
+        if button.clicked() {
+            clicked = true;
+        }
+        if let Some(reason) = &blocked {
+            ui.label(RichText::new(reason).font(body_font(11.5)).color(pal::TEXT_MUTED));
+        }
+    });
+    if let Some((msg, err)) = &app.extras.cache_clear_result {
+        ui.label(RichText::new(msg).font(body_font(12.0)).color(if *err { pal::DANGER } else { pal::SUCCESS }));
+    }
+    if clicked {
+        let p = app.config.paths.clone();
+        let targets = crate::shader_cache::clear_targets(&p);
+        let (files, bytes) = crate::shader_cache::clearable_stat(&p);
+        let folders: Vec<String> = targets.dirs.iter().map(|d| d.display().to_string()).collect();
+        let req = crate::confirm::request_for_clear_shader_cache(
+            app.config.edition.label(),
+            &folders,
+            files,
+            &crate::archive::format_bytes(bytes),
+        );
+        let ctx = ui.ctx().clone();
+        crate::confirm::ask(app, &ctx, req);
+    }
+}
+
+/// After the first confirmation: re-check, then ask the final confirmation.
+pub fn ask_clear_shader_cache_final(app: &mut LarpLauncherApp, ctx: &egui::Context) {
+    if let Some(reason) = clear_cache_blocked(app) {
+        app.extras.cache_clear_result = Some((reason, true));
+        return;
+    }
+    let req = crate::confirm::request_for_clear_shader_cache_final(app.config.edition.label());
+    app.confirm.open(req);
+    ctx.request_repaint();
+}
+
+/// After the second confirmation: clear this project's shader / pipeline cache.
+pub fn clear_shader_cache_now(app: &mut LarpLauncherApp) {
+    if let Some(reason) = clear_cache_blocked(app) {
+        app.extras.cache_clear_result = Some((reason, true));
+        return;
+    }
+    let report = crate::shader_cache::clear_project_cache(&app.config.paths);
+    let mut msg = tf!(
+        "Shader pipeline cache temizlendi: {0} dosya, {1} boşaltıldı.",
+        report.files,
+        crate::archive::format_bytes(report.bytes)
+    );
+    for why in report.refused.iter().chain(report.errors.iter()) {
+        msg.push(' ');
+        msg.push_str(why);
+    }
+    let err = !report.errors.is_empty() || !report.refused.is_empty();
+    app.push_toast(msg.clone(), err);
+    app.extras.cache_clear_result = Some((msg, err));
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-//! Startup screen for the three projects (Larp-Ayran first) and the standalone save editor.
+//! Startup screen for the three projects (Larp-Ayran last) and the standalone save editor.
 //!
 //! Width is taken once from the window and never from `available_width()` inside
 //! the scroll contents. Sizing cards from the live available width made the
@@ -16,8 +16,8 @@ const CARD_H: f32 = 300.0;
 const SAVE_CARD_H: f32 = 76.0;
 const GAP: f32 = 18.0;
 
-/// Larp-Ayran (release-only, the user's own fork) comes first.
-const ORDER: [GameEdition; 3] = [GameEdition::Ayran, GameEdition::Larp, GameEdition::Neo];
+/// Larp-Ayran (release-only, the user's own fork) comes last, at the far right.
+const ORDER: [GameEdition; 3] = [GameEdition::Larp, GameEdition::Neo, GameEdition::Ayran];
 
 struct Row {
     cols: usize,

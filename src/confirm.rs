@@ -107,6 +107,10 @@ pub enum ConfirmAction {
     RestoreArchive(String),
     LegacyMoveAll,
     NvProfile(u32),
+    /// First confirmation of "Shader pipeline cache'i temizle": opens the final confirmation.
+    ClearShaderCacheAskFinal,
+    /// Second (final) confirmation: empties this project's shader / pipeline cache.
+    ClearShaderCache,
 }
 
 #[derive(Clone, Debug)]
@@ -231,6 +235,37 @@ fn size_of(rel: &GhRelease) -> Option<String> {
 }
 
 const KEEP: &str = "Ayarların, modların, kayıtların ve shader önbelleğin korunur.";
+
+/// First of the two confirmations for clearing the shader / pipeline cache.
+pub fn request_for_clear_shader_cache(project: &str, folders: &[String], files: usize, size: &str) -> ConfirmRequest {
+    ConfirmRequest::new(
+        ConfirmAction::ClearShaderCacheAskFinal,
+        tf!("{0}: Shader pipeline cache'i temizle (1/2)", project),
+        tf!(
+            "{0} projesinin shader / pipeline önbelleği silinecek: {1} ({2} dosya, {3}). NVIDIA sürücü önbelleğine (DXCache), kayıtlara ve diğer dosyalara dokunulmaz. Bu onaydan sonra bir onay daha istenecek.",
+            project,
+            folders.join(", "),
+            files,
+            size
+        ),
+    )
+    .danger()
+    .confirm_label(tr("Devam et"))
+}
+
+/// Second, final confirmation for clearing the shader / pipeline cache.
+pub fn request_for_clear_shader_cache_final(project: &str) -> ConfirmRequest {
+    ConfirmRequest::new(
+        ConfirmAction::ClearShaderCache,
+        tf!("{0}: Son onay (2/2)", project),
+        tf!(
+            "Emin misin? {0} projesinin shader / pipeline önbelleği silinecek. İlk açılışta shader'lar yeniden derlenecek ve açılış bir kez yavaş olabilir. Bu işlem geri alınamaz.",
+            project
+        ),
+    )
+    .danger()
+    .confirm_label(tr("Evet, temizle"))
+}
 
 pub fn request_for_preload() -> ConfirmRequest {
     ConfirmRequest::new(
@@ -714,6 +749,10 @@ pub fn execute(app: &mut LarpLauncherApp, ctx: &egui::Context, action: ConfirmAc
         ConfirmAction::RestoreArchive(id) => app.restore_archive_entry(&id),
         ConfirmAction::LegacyMoveAll => app.import_all_legacy_backups(true),
         ConfirmAction::NvProfile(mb) => app.run_nv_profile_admin(mb),
+        ConfirmAction::ClearShaderCacheAskFinal => {
+            crate::ui::extras_ui::ask_clear_shader_cache_final(app, ctx)
+        }
+        ConfirmAction::ClearShaderCache => crate::ui::extras_ui::clear_shader_cache_now(app),
     }
     ctx.request_repaint();
 }

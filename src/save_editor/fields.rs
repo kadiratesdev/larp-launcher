@@ -4,6 +4,12 @@ use super::document::{Document, Edit, Token};
 use super::slot_codec::{hash_name, invalid};
 use super::{EditableField, tf};
 
+/// Crime profile score range. At `CRIME_MIN` the character is at a breaking point.
+const CRIME_MIN: f64 = -100.0;
+const CRIME_MAX: f64 = 4.0;
+/// Breaking point levels run 0..=3. Level 3 is the permanent one.
+const MAX_PROFILE_LEVEL: u8 = 3;
+
 struct Binding<'a> {
     info: EditableField,
     direct: Vec<Token<'a>>,
@@ -17,7 +23,7 @@ fn field<'a>(
     min: f64,
     max: f64,
     decimals: usize,
-    readonly: Option<&str>,
+    note: Option<&str>,
 ) -> Option<Binding<'a>> {
     let token = *tokens.first()?;
     let value = if decimals == 0 {
@@ -29,7 +35,9 @@ fn field<'a>(
         return None;
     }
     let value = round(value, decimals);
-    let reason = readonly.or_else(|| (!(min..=max).contains(&value)).then_some("out_of_range"));
+    // The note is informational only. A value outside the known range, a story lock or a
+    // breaking point never stops the field from being set to any valid value.
+    let reason = note.or_else(|| (!(min..=max).contains(&value)).then_some("out_of_range"));
     Some(Binding {
         info: EditableField {
             value,
@@ -37,7 +45,7 @@ fn field<'a>(
             max,
             label: None,
             decimals,
-            readonly: reason.map(str::to_owned),
+            note: reason.map(str::to_owned),
         },
         direct: tokens,
         mirrors: Vec::new(),
@@ -51,9 +59,9 @@ fn add<'a>(
     min: f64,
     max: f64,
     decimals: usize,
-    readonly: Option<&str>,
+    note: Option<&str>,
 ) {
-    if let Some(binding) = token.and_then(|token| field(vec![token], min, max, decimals, readonly))
+    if let Some(binding) = token.and_then(|token| field(vec![token], min, max, decimals, note))
     {
         bindings.insert(name.into(), binding);
     }
@@ -75,12 +83,12 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
         let maximum = player.child("$0x41319109").and_then(Token::integer);
         let locked = player.child("$0x5a51aa09").and_then(Token::boolean);
         let disabled = player.child("$0xa166f47a").and_then(Token::boolean);
-        let mut level_readonly = Some("calculated");
+        let mut level_note = Some("calculated");
         if let (Some(min), Some(max), Some(locked), Some(disabled)) =
             (minimum, maximum, locked, disabled)
         {
             if min >= 0 && min <= max && max <= 100 {
-                level_readonly = (locked || disabled).then_some("story_locked");
+                level_note = (locked || disabled).then_some("story_locked");
                 add(
                     fields,
                     "relationship",
@@ -88,7 +96,7 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                     min as f64,
                     max as f64,
                     0,
-                    level_readonly,
+                    level_note,
                 );
             }
         }
@@ -99,7 +107,7 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
             0.0,
             4.0,
             0,
-            level_readonly,
+            level_note,
         );
         if let Some(rows) = player.child("$0xdad204f6").and_then(Token::array) {
             for name in ["jason", "lucia"] {
@@ -111,7 +119,7 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                     continue;
                 }
                 let level = row.child("$0x5a5b3473");
-                let level_readonly = match level.and_then(Token::integer) {
+                let level_note = match level.and_then(Token::integer) {
                     Some(0..=2) => "linked_crime_profile",
                     Some(3) => "irredeemable",
                     _ => "out_of_range",
@@ -121,18 +129,18 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                     format!("{name}.profileLevel"),
                     level,
                     0.0,
-                    3.0,
+                    f64::from(MAX_PROFILE_LEVEL),
                     0,
-                    Some(level_readonly),
+                    Some(level_note),
                 );
                 add(
                     fields,
                     format!("{name}.crime"),
                     row.child("$0x177caa16"),
-                    -100.0,
-                    4.0,
+                    CRIME_MIN,
+                    CRIME_MAX,
                     2,
-                    (level_readonly == "irredeemable").then_some("irredeemable"),
+                    (level_note == "irredeemable").then_some("irredeemable"),
                 );
                 let Some(attributes) = row.child("$0x749dbb9e") else {
                     continue;
@@ -153,13 +161,12 @@ fn characters<'a>(doc: &'a Document, fields: &mut Bindings<'a>) {
                     None,
                 );
                 for index in [9, 10, 13, 15, 19, 20, 35] {
-                    if let Some(value) = values[index].integer().filter(|&n| (0..=99).contains(&n))
-                    {
+                    if values[index].integer().is_some_and(|n| (0..=99).contains(&n)) {
                         add(
                             fields,
                             format!("{name}.skill.{index}"),
                             Some(values[index]),
-                            value as f64,
+                            0.0,
                             99.0,
                             0,
                             None,
@@ -642,10 +649,7 @@ pub(super) fn edits(doc: &Document, changes: &BTreeMap<String, f64>) -> Result<V
             .get(name)
             .ok_or_else(|| tf!("Kayıt alanı bu yuvada bulunamadı: {0}", name))?;
         let f = &binding.info;
-        if f.readonly
-            .as_deref()
-            .is_some_and(|reason| reason != "linked_crime_profile" || value != 0.0)
-            || !value.is_finite()
+        if !value.is_finite()
             || !(f.min..=f.max).contains(&value)
             || round(value, f.decimals) != value
         {
@@ -676,5 +680,219 @@ pub(super) fn edits(doc: &Document, changes: &BTreeMap<String, f64>) -> Result<V
         });
     }
     edits.extend(linked_clock(doc, changes));
+    edits.extend(linked_profile(&model, changes)?);
     Ok(edits)
+}
+
+/// Keeps the crime profile score and its breaking point level consistent. A level above 0
+/// goes with a score of `CRIME_MIN`; a higher score means the character is not at a breaking
+/// point (a permanent level would otherwise pull the score back). Whichever of the two the
+/// user changed wins; the other one follows. Changing both to a contradicting pair is rejected.
+fn linked_profile(model: &Bindings<'_>, changes: &BTreeMap<String, f64>) -> Result<Vec<Edit>, String> {
+    let mut edits = Vec::new();
+    for name in ["jason", "lucia"] {
+        let (crime_key, level_key) = (format!("{name}.crime"), format!("{name}.profileLevel"));
+        let (Some(crime), Some(level)) = (model.get(&crime_key), model.get(&level_key)) else {
+            continue;
+        };
+        let (new_crime, new_level) = (changes.get(&crime_key), changes.get(&level_key));
+        let (follow, text) = match (new_crime, new_level) {
+            (Some(&score), Some(&level)) => {
+                if level > 0.0 && score > CRIME_MIN {
+                    return Err(tf!("Kayıt alanı için geçersiz değer: {0}", level_key));
+                }
+                continue;
+            }
+            (Some(&score), None) if score > CRIME_MIN && level.info.value != 0.0 => {
+                (level, "0".to_owned())
+            }
+            (None, Some(&new)) if new > 0.0 && crime.info.value > CRIME_MIN => {
+                (crime, format!("{:.6}", CRIME_MIN as f32))
+            }
+            _ => continue,
+        };
+        edits.extend(follow.direct.iter().map(|token| Edit {
+            range: token.range(),
+            text: text.clone(),
+        }));
+    }
+    Ok(edits)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAYER: u32 = 0x22a87829;
+
+    fn row(name: &str, level: i64, crime: &str, skill: i64) -> String {
+        let skills: Vec<String> = (0..37).map(|i| if i == 9 { skill } else { 1 }.to_string()).collect();
+        format!(
+            r#"{{"$0xacec22be":"0x{:08x}","$0x5a5b3473":{level},"$0x177caa16":{crime},"$0x749dbb9e":{{"$content":"int_array","$data":[{}]}}}}"#,
+            hash_name(name),
+            skills.join(",")
+        )
+    }
+
+    /// A minimal save document with only the character block.
+    fn document(jason: (i64, &str), lucia: (i64, &str), story_lock: bool) -> Vec<u8> {
+        let player = format!(
+            r#"{{"$0xe32a3fbf":0,"$0x41319109":69,"$0x5a51aa09":{story_lock},"$0xa166f47a":false,"$0xab1347a3":30,"$0x650b110b":1,"$0xdad204f6":[{},{}]}}"#,
+            row("jason", jason.0, jason.1, 50),
+            row("lucia", lucia.0, lucia.1, 50),
+        );
+        let raw = format!(r#"{{"$0x7a47cb05":{{"$0x{PLAYER:08x}":{player}}}}}"#);
+        let body = format!(r#"{{"CodeSaveBlocks":[{raw}],"ScriptSaveBlocks":[]}}"#);
+        let start = (16usize + 20).next_multiple_of(16);
+        let mut bytes = vec![0u8; start];
+        bytes[..8].copy_from_slice(b"JSAV\x03\0\0\0");
+        bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&PLAYER.to_le_bytes());
+        bytes[28..32].copy_from_slice(&((start + body.find(&raw).unwrap()) as u32).to_le_bytes());
+        bytes[32..36].copy_from_slice(&(raw.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(body.as_bytes());
+        bytes.resize(bytes.len().next_multiple_of(16), 0);
+        bytes
+    }
+
+    fn change(bytes: &[u8], values: &[(&str, f64)]) -> Result<Vec<u8>, String> {
+        let doc = Document::parse(bytes.to_vec())?;
+        let changes = values.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+        doc.rewrite(edits(&doc, &changes)?)
+    }
+
+    fn value(bytes: &[u8], key: &str) -> f64 {
+        inspect(&Document::parse(bytes.to_vec()).unwrap())[key].value
+    }
+
+    #[test]
+    fn nothing_is_locked_at_a_permanent_breaking_point() {
+        let bytes = document((3, "-100.0"), (3, "-100.0"), true);
+        let doc = Document::parse(bytes).unwrap();
+        let fields = inspect(&doc);
+        for key in ["jason.crime", "jason.profileLevel", "lucia.crime", "lucia.profileLevel"] {
+            assert!(fields.contains_key(key), "{key}");
+        }
+        assert_eq!(fields["jason.crime"].value, -100.0);
+        assert_eq!(fields["jason.profileLevel"].value, 3.0);
+        assert_eq!(fields["jason.crime"].note.as_deref(), Some("irredeemable"));
+        assert_eq!(fields["jason.profileLevel"].note.as_deref(), Some("irredeemable"));
+        assert_eq!((fields["jason.crime"].min, fields["jason.crime"].max), (-100.0, 4.0));
+        assert_eq!(
+            (fields["jason.profileLevel"].min, fields["jason.profileLevel"].max),
+            (0.0, 3.0)
+        );
+        // The story lock on the relationship is a note too.
+        assert_eq!(fields["relationship"].note.as_deref(), Some("story_locked"));
+    }
+
+    #[test]
+    fn crime_score_can_leave_the_permanent_breaking_point_and_resets_the_level() {
+        let bytes = document((3, "-100.0"), (3, "-100.0"), false);
+        for score in [-99.99, -25.0, 0.0, 4.0] {
+            let out = change(&bytes, &[("jason.crime", score)]).unwrap();
+            assert_eq!(value(&out, "jason.crime"), score);
+            assert_eq!(value(&out, "jason.profileLevel"), 0.0, "{score}");
+            // Lucia is untouched.
+            assert_eq!(value(&out, "lucia.crime"), -100.0);
+            assert_eq!(value(&out, "lucia.profileLevel"), 3.0);
+        }
+        // Staying at the breaking point keeps the level.
+        let out = change(&bytes, &[("jason.crime", -100.0)]).unwrap();
+        assert_eq!(value(&out, "jason.profileLevel"), 3.0);
+    }
+
+    #[test]
+    fn every_level_can_be_set_from_a_permanent_breaking_point() {
+        let bytes = document((3, "-100.0"), (3, "-100.0"), false);
+        for level in [0.0, 1.0, 2.0, 3.0] {
+            let out = change(&bytes, &[("lucia.profileLevel", level)]).unwrap();
+            assert_eq!(value(&out, "lucia.profileLevel"), level);
+            assert_eq!(value(&out, "lucia.crime"), -100.0);
+            assert_eq!(value(&out, "jason.profileLevel"), 3.0);
+        }
+        // Both together, as the editor sends them when leaving the breaking point.
+        let out = change(&bytes, &[("jason.profileLevel", 0.0), ("jason.crime", 4.0)]).unwrap();
+        assert_eq!(value(&out, "jason.profileLevel"), 0.0);
+        assert_eq!(value(&out, "jason.crime"), 4.0);
+    }
+
+    #[test]
+    fn a_level_above_zero_pulls_the_score_to_the_breaking_point() {
+        let bytes = document((0, "4.0"), (1, "-100.0"), false);
+        for level in [1.0, 2.0, 3.0] {
+            let out = change(&bytes, &[("jason.profileLevel", level)]).unwrap();
+            assert_eq!(value(&out, "jason.profileLevel"), level);
+            assert_eq!(value(&out, "jason.crime"), -100.0);
+        }
+        // Level 0 leaves the score alone.
+        let out = change(&bytes, &[("lucia.profileLevel", 0.0)]).unwrap();
+        assert_eq!(value(&out, "lucia.profileLevel"), 0.0);
+        assert_eq!(value(&out, "lucia.crime"), -100.0);
+        // A contradicting pair is rejected rather than saved inconsistent.
+        assert!(change(&bytes, &[("jason.profileLevel", 3.0), ("jason.crime", 4.0)]).is_err());
+    }
+
+    #[test]
+    fn out_of_range_and_fractional_values_are_still_rejected() {
+        let bytes = document((3, "-100.0"), (0, "0.0"), false);
+        for (key, bad) in [
+            ("jason.crime", -100.01),
+            ("jason.crime", 4.01),
+            ("jason.profileLevel", 4.0),
+            ("jason.profileLevel", -1.0),
+            ("jason.profileLevel", 1.5),
+            ("jason.crime", f64::NAN),
+        ] {
+            assert!(change(&bytes, &[(key, bad)]).is_err(), "{key} {bad}");
+        }
+        assert!(change(&bytes, &[("jason.nothing", 1.0)]).is_err());
+    }
+
+    #[test]
+    fn values_outside_the_known_range_and_story_locked_fields_stay_editable() {
+        let bytes = document((7, "-250.0"), (0, "50.0"), true);
+        let fields = inspect(&Document::parse(bytes.clone()).unwrap());
+        assert_eq!(fields["jason.crime"].note.as_deref(), Some("out_of_range"));
+        assert_eq!(fields["lucia.crime"].note.as_deref(), Some("out_of_range"));
+        let out = change(
+            &bytes,
+            &[
+                ("jason.crime", -100.0),
+                ("lucia.crime", 4.0),
+                ("jason.profileLevel", 3.0),
+                ("relationship", 60.0),
+                ("relationshipLevel", 3.0),
+            ],
+        )
+        .unwrap();
+        assert_eq!(value(&out, "jason.crime"), -100.0);
+        assert_eq!(value(&out, "jason.profileLevel"), 3.0);
+        assert_eq!(value(&out, "lucia.crime"), 4.0);
+        assert_eq!(value(&out, "relationship"), 60.0);
+        assert_eq!(value(&out, "relationshipLevel"), 3.0);
+    }
+
+    #[test]
+    fn skills_can_be_lowered_as_well_as_raised() {
+        let bytes = document((0, "0.0"), (0, "0.0"), false);
+        let fields = inspect(&Document::parse(bytes.clone()).unwrap());
+        assert_eq!((fields["jason.skill.9"].min, fields["jason.skill.9"].max), (0.0, 99.0));
+        for skill in [0.0, 10.0, 50.0, 99.0] {
+            let out = change(&bytes, &[("jason.skill.9", skill)]).unwrap();
+            assert_eq!(value(&out, "jason.skill.9"), skill);
+        }
+        assert!(change(&bytes, &[("jason.skill.9", 100.0)]).is_err());
+    }
+
+    #[test]
+    fn untouched_bytes_survive_an_edit() {
+        let bytes = document((3, "-100.0"), (3, "-100.0"), false);
+        let out = change(&bytes, &[("lucia.profileLevel", 0.0)]).unwrap();
+        let (before, after) = (Document::parse(bytes).unwrap(), Document::parse(out).unwrap());
+        assert_eq!(before.list().len(), after.list().len());
+        assert_eq!(inspect(&before)["jason.crime"].value, inspect(&after)["jason.crime"].value);
+        assert_eq!(inspect(&after)["lucia.profileLevel"].value, 0.0);
+    }
 }

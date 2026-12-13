@@ -324,6 +324,8 @@ pub fn show_ayran_view(app: &mut LarpLauncherApp, ui: &mut Ui) {
         ui.add_space(12.0);
         import_card(app, ui);
         ui.add_space(12.0);
+        crate::ui::extras_ui::shader_cache_card(app, ui);
+        ui.add_space(12.0);
         safety_card(ui);
         notes_card(app, ui);
     });

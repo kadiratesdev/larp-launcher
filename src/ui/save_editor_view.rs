@@ -1127,7 +1127,9 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                 if key == "relationshipLevel" {
                     label.on_hover_text(tr("İlişki seviyesi puandan ayrı kaydedilir."));
                 }
-                let reason = match field.readonly.as_deref() {
+                // Notes are informational only; they never lock the field. They go away
+                // once the value is changed.
+                let note = match field.note.as_deref() {
                     Some("story_locked") => {
                         Some(tr("Hikâye bu aşamada ilişki puanını kilitliyor."))
                     }
@@ -1140,42 +1142,57 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                     }
                     Some(_) => Some(tr("Bu değer bilinen düzenleme aralığının dışında.")),
                     None => None,
-                };
-                if let Some(reason) = reason {
-                    ui.label(format!("{:.*}", field.decimals, value))
-                        .on_hover_text(reason);
-                    ui.label(RichText::new(reason).color(pal::TEXT_MUTED));
-                } else {
+                }
+                .filter(|_| *value == field.value);
+                {
                     let previous_value = *value;
-                    ui.add(
+                    let response = ui.add(
                         egui::DragValue::new(value)
                             .range(field.min..=field.max)
                             .fixed_decimals(field.decimals)
                             .speed(if field.decimals == 0 { 1.0 } else { 0.1 }),
                     );
+                    if let Some(note) = note {
+                        response.on_hover_text(note);
+                    }
                     if let Some(character) = key.strip_suffix(".crime") {
                         let level_key = format!("{character}.profileLevel");
-                        if let Some(level) = draft.original.fields.get(&level_key).filter(|level| {
-                            level.readonly.as_deref() == Some("linked_crime_profile")
-                        }) {
-                            let preset = ui.horizontal(|ui| {
-                                if ui.button(tr("Profesyonel")).clicked() {
-                                    Some(4.0)
-                                } else if ui.button(tr("Sertleşmiş")).clicked() {
-                                    Some(-25.0)
-                                } else {
-                                    None
-                                }
-                            });
-                            if let Some(score) = preset.inner {
-                                *value = score;
+                        let level = draft.original.fields.get(&level_key);
+                        let preset = ui.horizontal(|ui| {
+                            let preset = if ui.button(tr("Profesyonel")).clicked() {
+                                Some(4.0)
+                            } else if ui.button(tr("Sertleşmiş")).clicked() {
+                                Some(-25.0)
+                            } else {
+                                None
+                            };
+                            if let Some(note) = note {
+                                ui.label(RichText::new(note).color(pal::TEXT_MUTED));
                             }
+                            preset
+                        });
+                        if let Some(score) = preset.inner {
+                            *value = score;
+                        }
+                        if let Some(level) = level {
                             if preset.inner.is_some() || *value != previous_value {
-                                let clear_level = preset.inner.is_some()
-                                    || (*value > field.min && *value != field.value);
-                                let level = if clear_level { 0.0 } else { level.value };
-                                linked_values.push((level_key, level));
+                                // Above the breaking point the level is 0; back at it, the
+                                // saved level returns.
+                                let target = if *value > field.min { 0.0 } else { level.value };
+                                linked_values.push((level_key, target));
                             }
+                        }
+                    } else if let Some(character) = key.strip_suffix(".profileLevel") {
+                        let crime_key = format!("{character}.crime");
+                        if let Some(crime) = draft.original.fields.get(&crime_key) {
+                            if *value != previous_value {
+                                // A level above 0 means the score sits at the breaking point.
+                                let target = if *value > 0.0 { crime.min } else { crime.value };
+                                linked_values.push((crime_key, target));
+                            }
+                        }
+                        if let Some(note) = note {
+                            ui.label(RichText::new(note).color(pal::TEXT_MUTED));
                         }
                     } else if key == "relationship"
                         || key.ends_with(".ability")
@@ -1184,11 +1201,7 @@ fn edit_fields(ui: &mut Ui, draft: &mut Draft) {
                         if ui.button(tr("Üst sınıra ayarla")).clicked() {
                             *value = field.max;
                             if key == "relationship"
-                                && draft
-                                    .original
-                                    .fields
-                                    .get("relationshipLevel")
-                                    .is_some_and(|level| level.readonly.is_none())
+                                && draft.original.fields.contains_key("relationshipLevel")
                             {
                                 // These cap and level pairs occur together in game-written saves.
                                 let level = match field.max as u8 {
