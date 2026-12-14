@@ -489,7 +489,9 @@ impl Default for LaunchConfig {
             stretch: false,
             keep_game_taa: false,
 
-            d3d12_dred: true,
+            // v1.16.6: off by default. DRED forces GPU breadcrumbs + page-fault tracking and per-draw
+            // markers in the game (about 17 fps vs about 25 fps measured); it only helps crash reports.
+            d3d12_dred: false,
             opt_release_held_zero: true,
             sound_threads: true,
             audio_lock: true,
@@ -1677,7 +1679,10 @@ mod tests {
         assert_eq!(env.get("LARP_HOST_NAME").map(String::as_str), Some("victory.exe"));
         assert_eq!(env.get("LARP_MFG_UNLOCKER").map(String::as_str), Some("1"));
         assert_eq!(env.get("LARP_FG_BACKEND").map(String::as_str), Some("streamline"));
-        assert_eq!(env.get("LARP_D3D12_DRED").map(String::as_str), Some("1"));
+        // Diagnostic / FPS-costing switches are off by default (v1.16.6).
+        for k in ["LARP_D3D12_DRED", "LARP_PERF_OVERLAY", "LARP_DLSS_LOG", "LARP_STACKS_AT_KILL", "LARP_LOG", "LARP_CVV", "LARP_FRAME_GENERATION"] {
+            assert!(env.get(k).is_none(), "{k} must not be set by default");
+        }
         assert_eq!(env.get("LARP_OPT_RELEASE_HELD").map(String::as_str), Some("0"));
         assert_eq!(env.get("LARP_SOUND_THREADS").map(String::as_str), Some("1"));
         assert_eq!(env.get("LARP_AUDIO_LOCK").map(String::as_str), Some("1"));

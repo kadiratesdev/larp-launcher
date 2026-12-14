@@ -1424,7 +1424,7 @@
 "Açık (Streamline, MFG için önerilen).": "On (Streamline, recommended for MFG).",
 "Streamline bileşenleri kurulu değilse alttaki durum şeridinde \"Streamline eksik\" görünür; \"Eksikleri kur\" ile kurulur.": "If the Streamline components are not installed, the status strip below shows \"Streamline missing\"; use \"Install missing\" to install them.",
 "Ekran kartı kaynaklı bir çökmede, çökmeye yol açan komutu ve adresi loga yazar. Oyunu hızlandırmaz; sorun aramayı kolaylaştırır.": "If the game crashes because of the GPU, writes the command and address that caused the crash to the log. It does not make the game faster; it makes troubleshooting easier.",
-"Açık (varsayılan); çökme raporu için faydalı.": "On (default); useful for crash reports.",
+"Kapalı (varsayılan). FPS düşürür (kare başına GPU izleme); yalnızca bir GPU çökmesini araştırırken açın.": "Off (default). Lowers FPS (per-frame GPU tracking); turn on only when investigating a GPU crash.",
 "Oyunun açılışındaki intro videolarını atlayıp doğrudan giriş ekranına geçer.": "Skips the intro videos when the game starts and goes straight to the entry screen.",
 "Açık.": "On.",
 "Oyun açıldığında F9 ile açılan performans panelini baştan açık getirir (kare süresi, FPS gibi bilgiler).": "Opens the in-game performance panel (frame time, FPS and similar) from the start; in-game it is toggled with F9.",

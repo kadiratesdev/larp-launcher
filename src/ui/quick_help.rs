@@ -48,7 +48,7 @@ pub const CONTROLS: &[HelpItem] = &[
     HelpItem {
         name: "D3D12 DRED",
         what: "Ekran kartı kaynaklı bir çökmede, çökmeye yol açan komutu ve adresi loga yazar. Oyunu hızlandırmaz; sorun aramayı kolaylaştırır.",
-        recommended: "Açık (varsayılan); çökme raporu için faydalı.",
+        recommended: "Kapalı (varsayılan). FPS düşürür (kare başına GPU izleme); yalnızca bir GPU çökmesini araştırırken açın.",
         caveat: None,
     },
     HelpItem {
